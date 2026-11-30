@@ -58,6 +58,19 @@ class RepositoryIdentityTests(unittest.TestCase):
                 self.assertEqual("unverified", verification.status)
                 self.assertEqual([], provider_calls)
 
+    def test_malformed_bracketed_remote_is_unverified_before_provider_lookup(self) -> None:
+        provider_calls: list[tuple[str, ...]] = []
+        malformed = "https://[github.com/ctrl-alt-keith/sample.git"
+
+        verification = _verify(
+            fetch=malformed,
+            push=malformed,
+            provider_calls=provider_calls,
+        )
+
+        self.assertEqual("unverified", verification.status)
+        self.assertEqual([], provider_calls)
+
     def test_different_effective_push_destination_blocks_provider_lookup(self) -> None:
         provider_calls: list[tuple[str, ...]] = []
         verification = _verify(
