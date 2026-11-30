@@ -149,8 +149,8 @@ def _github_locator(remote_url: str) -> str | None:
     if scp:
         owner, name = scp.groups()
     else:
-        parsed = urlparse(value)
         try:
+            parsed = urlparse(value)
             port = parsed.port
         except ValueError:
             return None
