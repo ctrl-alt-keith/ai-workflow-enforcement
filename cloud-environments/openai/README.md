@@ -98,7 +98,8 @@ Retain these identities and checks:
 In a separately authorized task restored from that exact published version,
 verify `/workspace/AGENTS.md` readability and the recorded installed hash.
 Verify delivery of the saved `start_skill`, login and non-login tool resolution,
-private `op` state, network and repositories. Follow
+private `op` state, network and repositories. Run the
+[Python check](#managed-python-313) in the non-login task. Follow
 [task startup](workspace-AGENTS.md) and record the refresh result separately
 from restored catalog pins, including fetched-main alignment and advancement
 when applicable. Verify one approved read through each installed CLI
@@ -232,3 +233,27 @@ AWS CLI v2 downloads from `awscli.amazonaws.com`; its archive signature must
 verify against the pinned AWS CLI Team key before extraction. A missing managed
 `aws` executable triggers a clean reinstall of its managed directory.
 Existing Go, Terraform, or kubectl version mismatches stop the build.
+
+### Managed Python 3.13
+
+Setup uses the platform's [uv](https://docs.astral.sh/uv/guides/install-python/)
+to stage the pinned CPython in the managed tools directory. It exposes
+`python3.13` on the executor PATH. Unqualified `python` and `python3` keep
+their platform defaults.
+
+In a fresh private directory in a non-login task, verify the managed path,
+the installer-pinned version, and offline pip seeding:
+
+```sh
+command -v python3.13
+python3.13 --version
+PIP_CONFIG_FILE=/dev/null PIP_NO_INDEX=1 python3.13 -I -m venv .venv
+.venv/bin/python -I -m pip --version
+.venv/bin/pip --version
+```
+
+Record the resolved interpreter and pip versions. Dependency installation
+has its own package-index and cache requirements. For Knowledge Adapters, pass
+`PYTHON_BIN=python3.13` to `make dev` and `make check` from its checkout.
+For Linode Backup Lab, use `make check PYTHON=python3.13` or create a venv
+with `python3.13 -m venv` and use that venv's pip for the documented install.

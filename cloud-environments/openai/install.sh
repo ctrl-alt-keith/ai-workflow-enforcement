@@ -64,6 +64,25 @@ export GOCACHE=/tmp/onboarding-go-cache
 export GOPATH=/workspace/.onboarding-tools/gopath
 EOF
 
+# Stage CPython through the platform's uv, using only its versioned entrypoint.
+python_version=3.13.16
+UV_PYTHON_BIN_DIR="$TOOLS/bin" uv --system-certs --no-config --no-cache python install \
+  --install-dir "$TOOLS/python" "cpython@$python_version"
+managed_python="$TOOLS/bin/python3.13"
+if [[ ! -x "$managed_python" || "$(realpath -- "$managed_python")" != "$TOOLS/python/"* ]]; then
+  echo "Cloud Setup did not install the managed python3.13 entrypoint" >&2
+  exit 1
+fi
+(
+  probe=$(mktemp -d "$TOOLS/.python-probe.XXXXXXXX")
+  trap 'rm -rf -- "$probe"' EXIT
+  export PIP_CONFIG_FILE=/dev/null PIP_NO_INDEX=1
+  "$managed_python" -I -m venv "$probe/venv"
+  "$probe/venv/bin/python" -I -c 'import platform, sys; sys.exit(0 if platform.python_version() == sys.argv[1] else "Unexpected managed Python version")' "$python_version"
+  "$probe/venv/bin/python" -I -m pip --version
+  "$probe/venv/bin/pip" --version
+)
+
 # Shared npm CLI inventory: use package@version for pins or @latest for stable updates.
 # Keep tools outside repository manifests and lockfiles.
 NPM_CLI_PACKAGES=(
@@ -282,6 +301,7 @@ expected = {
     'op': 'op-runtime.py', 'gh': 'bin/gh', 'aws': 'bin/aws',
     'kubectl': 'bin/kubectl', 'terraform': 'bin/terraform', 'go': 'go/bin/go',
     'claude': 'node_modules/.bin/claude', 'markdownlint-cli2': 'node_modules/.bin/markdownlint-cli2',
+    'python3.13': 'bin/python3.13',
 }
 for name, target in expected.items():
     resolved = shutil.which(name, path=value)
