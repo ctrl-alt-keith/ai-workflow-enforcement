@@ -245,6 +245,7 @@ class PublisherTests(unittest.TestCase):
             lag_once = False
             previous = None
             run_head_override = None
+            create_error_before_save = False
             create_error_after_post = False
             bad_commit_readback = False
 
@@ -317,6 +318,8 @@ class PublisherTests(unittest.TestCase):
                                           "email": publisher.SIGNER_EMAIL}}
                 if method == "POST" and path.endswith("/pulls"):
                     posts += 1
+                    if create_error_before_save:
+                        raise publisher.PublicationError("synthetic lost PR response")
                     pr = {"number": 8, "state": "open", "draft": True,
                           "merged": False, "auto_merge": None, "body": payload["body"],
                           "user": {"login": publisher.APP_LOGIN},
@@ -437,6 +440,27 @@ class PublisherTests(unittest.TestCase):
                 bad_commit_readback = False
                 git("-C", str(remote), "update-ref", "-d",
                     "refs/heads/automation/publish-pr-7")
+                create_error_before_save = True
+                pushes.clear()
+                with patch.object(publisher, "_git", side_effect=count_git):
+                    with self.assertRaisesRegex(publisher.PublicationError,
+                                                "publication outcome uncertain"):
+                        publisher.publish(uncertain_request, "synthetic", signer,
+                                          api=api, clone_url=str(remote))
+                orphan_head = git("-C", str(remote), "rev-parse",
+                                  "refs/heads/automation/publish-pr-7")
+                create_error_before_save = False
+                with patch.object(publisher, "_git", side_effect=count_git):
+                    with self.assertRaisesRegex(publisher.PublicationError,
+                                                "destination branch exists without PR"):
+                        publisher.publish(uncertain_request, "synthetic", signer,
+                                          api=api, clone_url=str(remote))
+                self.assertIsNone(pr)
+                self.assertEqual((len(pushes), posts), (1, 2))
+                self.assertEqual(git("-C", str(remote), "rev-parse",
+                                     "refs/heads/automation/publish-pr-7"), orphan_head)
+                git("-C", str(remote), "update-ref", "-d",
+                    "refs/heads/automation/publish-pr-7")
                 create_error_after_post = True
                 pushes.clear()
                 with patch.object(publisher, "_git", side_effect=count_git):
@@ -446,7 +470,7 @@ class PublisherTests(unittest.TestCase):
                                           api=api, clone_url=str(remote))
                 created_head = git("-C", str(remote), "rev-parse",
                                    "refs/heads/automation/publish-pr-7")
-                self.assertEqual((len(pushes), posts), (1, 2))
+                self.assertEqual((len(pushes), posts), (1, 3))
                 create_error_after_post = False
                 with patch.object(publisher, "_git", side_effect=count_git):
                     recovered = publisher.publish(uncertain_request, "synthetic",
@@ -454,7 +478,7 @@ class PublisherTests(unittest.TestCase):
                                                   clone_url=str(remote))
                 self.assertEqual((recovered.action, recovered.commit),
                                  ("noop", created_head))
-                self.assertEqual((len(pushes), posts), (1, 2))
+                self.assertEqual((len(pushes), posts), (1, 3))
 
 
 if __name__ == "__main__":

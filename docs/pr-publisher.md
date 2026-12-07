@@ -37,3 +37,54 @@ binding. Its repository environment must be restricted to reviewed `main`.
 Only the reviewed, pinned workflow may receive the broker secret. Qualify the
 new host before retiring the Incubator route; keep one active publisher route
 during cutover. Human approval remains required for merge.
+
+## Partial publication recovery proposal
+
+If the first push lands before draft creation, an ordinary retry stops when it
+finds the branch without a PR. The publisher verifies the pinned SSH signer
+before the push. A later GitHub commit read supplies GitHub's verification
+result and author and committer metadata. The signed payload covers the tree,
+parent, and staging PR number. The full request, approved publisher run,
+destination repository, and ref update are outside that binding. An uncertain
+outcome diagnostic can help locate the commit. The current publisher lacks a
+trusted recovery record covering the write and the draft attempt.
+
+Keep those cases report-only under the current contract. A future recovery
+mode would open at most one draft after all of the following are established:
+
+1. Before the first push, the trusted publisher records the exact request in
+   durable storage protected from dispatch inputs. The record binds staging PR
+   head, tree, manifest and test run to approved host and engine revisions,
+   run and attempt, repository name and ID, base ref and SHA, derived
+   destination ref, expected absent prior ref, signed commit SHA, and pinned
+   signer. Retrieve this record from its owner. Independently verify that the
+   expected publisher App created that ref at that commit, and verify the
+   fetched commit, tree, sole parent and actual signing key. A supplied SHA or
+   copied log is insufficient provenance. Earlier runs without this evidence
+   stay report-only.
+2. The operator approves one draft creation against that exact evidence. At
+   execution, refresh the repository, current base, staging PR and test run,
+   destination ref and all-state PR listing for the head. A missing read,
+   mismatch, or existing PR in any state stops recovery. Use a write scope
+   limited to PR creation and the necessary reads. Verify with the public key.
+3. Qualify how the head, base and PR state are kept stable through creation.
+   GitHub creates PRs using ref names without an expected head or base SHA.
+   Per-source runner serialization alone cannot exclude other writers, and
+   post-create readback can detect a race only after the write. Keep recovery
+   report-only until this precondition can be enforced. See the [GitHub PR
+   creation API](https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request).
+4. Claim and record the draft attempt durably before sending the create request.
+   Read back the App author, source marker, open draft state, exact base and
+   head, and absence of auto-merge on success. If the response or readback is
+   ambiguous, inspect the ref and all-state PR listing. An exact existing
+   draft can be reported as observed. If the result
+   remains unknown, retain the stop even when a listing returns empty. The
+   single draft attempt is the entire write scope.
+
+The outstanding contract decisions are who writes and verifies durable push
+and draft-attempt evidence, and what enforces ref and PR stability through
+creation. Before a separate host rollout, qualify those decisions with
+synthetic cases for missing or mismatched evidence, a moved ref or existing PR,
+and a lost create response both with and without an observable draft. Assert
+zero writes for failed preconditions and at most one create request across an
+ambiguous outcome.
