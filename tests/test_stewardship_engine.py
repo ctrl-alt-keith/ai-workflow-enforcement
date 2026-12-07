@@ -210,6 +210,25 @@ class StewardshipEngineTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_naive_clock_fails_before_repository_access(self) -> None:
+        gateway = FakeGateway(self.source, self.base_sha)
+        engine = StewardshipEngine(
+            config=self.config,
+            gateway=gateway,
+            clock=lambda: datetime(2026, 7, 22, 12, 0),
+        )
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            engine.run(
+                repository=REPOSITORY,
+                mode="dry-run",
+                run_identifier="run-1",
+                engine_revision="engine-sha",
+                workspace_root=self.root / "workspace-naive-clock",
+                evidence_dir=self.root / "evidence-naive-clock",
+            )
+        self.assertEqual(gateway.repository_info_calls, 0)
+        self.assertFalse((self.root / "evidence-naive-clock").exists())
+
     def _set_validation(self, *, passes: bool) -> None:
         command = "@true" if passes else "@false"
         (self.source / "Makefile").write_text(
