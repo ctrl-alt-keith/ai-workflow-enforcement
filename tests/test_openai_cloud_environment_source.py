@@ -48,6 +48,87 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
     def test_installer_parses_without_running(self):
         subprocess.run(["bash", "-n", str(ROOT / "install.sh")], check=True)
 
+    def test_managed_python_setup_requires_versioned_entrypoint_and_seeded_pip(self):
+        installer = (ROOT / "install.sh").read_text()
+        setup = installer.split("# Stage CPython", 1)[1].split("\n", 1)[1]
+        setup = setup.split("# Shared npm CLI inventory", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            bin_dir = tools / "bin"
+            bin_dir.mkdir()
+            managed = tools / "python/cpython/bin/python3.13"
+            managed.parent.mkdir(parents=True)
+            venv_command = tools / "venv-command"
+            venv_command.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                '  "-I -c "*) test -z "${FIXTURE_WRONG_VERSION:-}" || exit 7 ;;\n'
+                '  "-I -m pip --version") test -z "${FIXTURE_BROKEN_PIP_MODULE:-}" || exit 8 ;;\n'
+                '  "--version") exit 0 ;;\n'
+                '  *) exit 6 ;;\n'
+                'esac\n'
+            )
+            venv_command.chmod(0o755)
+            managed.write_text(
+                "#!/bin/sh\n"
+                'test "$*" = "-I -m venv $4" || exit 4\n'
+                'test "$PIP_CONFIG_FILE" = /dev/null && test "$PIP_NO_INDEX" = 1 || exit 5\n'
+                'mkdir -p "$4/bin"\n'
+                'cp "$TOOLS/venv-command" "$4/bin/python"\n'
+                'if [ -z "${FIXTURE_MISSING_PIP:-}" ]; then\n'
+                '  cp "$4/bin/python" "$4/bin/pip"\n'
+                'fi\n'
+            )
+            managed.chmod(0o755)
+            uv = bin_dir / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import os, re, sys\nfrom pathlib import Path\n"
+                "bin_dir = Path(os.environ['UV_PYTHON_BIN_DIR'])\n"
+                "tools = bin_dir.parent\n"
+                "assert sys.argv[1:-1] == ['--system-certs', '--no-config', '--no-cache',"
+                " 'python', 'install', '--install-dir', str(tools / 'python')]\n"
+                "assert re.fullmatch(r'cpython@3\\.13\\.[0-9]+', sys.argv[-1])\n"
+                "link = bin_dir / 'python3.13'\n"
+                "if not link.is_symlink():\n"
+                "    link.symlink_to(tools / 'python/cpython/bin/python3.13')\n"
+                "if os.environ.get('FIXTURE_DEFAULT_ALIAS'):\n"
+                "    (bin_dir / 'python3').symlink_to(link)\n"
+            )
+            uv.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "TOOLS": str(tools)}
+            script = ('set -euo pipefail\n' + setup
+                      + 'test "$(command -v python3.13)" = "$TOOLS/bin/python3.13"\n')
+
+            def run_setup(**overrides):
+                return subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", script],
+                    env={**env, **overrides}, capture_output=True, text=True,
+                )
+
+            for _ in range(2):
+                result = run_setup()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((bin_dir / "python").exists())
+                self.assertFalse((bin_dir / "python3").exists())
+            self.assertEqual(run_setup(FIXTURE_WRONG_VERSION="1").returncode, 7)
+            self.assertEqual(run_setup(FIXTURE_BROKEN_PIP_MODULE="1").returncode, 8)
+            default_alias = run_setup(FIXTURE_DEFAULT_ALIAS="1")
+            self.assertNotEqual(default_alias.returncode, 0)
+            self.assertIn("would override the platform default python3", default_alias.stderr)
+            (bin_dir / "python3").unlink()
+            missing_pip = run_setup(FIXTURE_MISSING_PIP="1")
+            self.assertNotEqual(missing_pip.returncode, 0)
+            self.assertIn("/bin/pip", missing_pip.stderr)
+            self.assertFalse(list(tools.glob(".python-probe.*")))
+            alias = bin_dir / "python3.13"
+            alias.unlink()
+            alias.symlink_to(sys.executable)
+            conflict = run_setup()
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("did not install the managed python3.13 entrypoint", conflict.stderr)
+            self.assertEqual(alias.readlink(), Path(sys.executable))
+
     def test_executor_path_write_or_verified_read_only_reuse(self):
         installer = (ROOT / "install.sh").read_text()
         setup = installer.split("<<'TASK_PATH_SETUP'\n", 1)[1].split("\nTASK_PATH_SETUP", 1)[0]
@@ -63,6 +144,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             ("read-only-unverified-executor", "managed", True, False, "cannot write executor config"),
             ("independent-conflict", "independent", False, False, "independently configured executor PATH"),
             ("shadowed-op", "managed", True, False, "does not resolve managed op"),
+            ("shadowed-python", "managed", True, False, "does not resolve managed python3.13"),
             ("alternate-config-home", "managed", True, False, "active executor configuration location"),
         )
         for case, policy, read_only, succeeds, error in cases:
@@ -82,7 +164,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                         setting = "# BEGIN managed cloud tool PATH\n" + setting + "# END managed cloud tool PATH\n"
                     content = setting + content
                 config.write_text(content)
-                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform",
+                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform", "bin/python3.13",
                              "go/bin/go", "node_modules/.bin/claude", "node_modules/.bin/markdownlint-cli2"):
                     target = tools / name
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -91,6 +173,8 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                 (tools / "bin/op").symlink_to("../op-runtime.py")
                 if case == "shadowed-op":
                     (local_bin / "op").symlink_to(tools / "bin/gh")
+                if case == "shadowed-python":
+                    (local_bin / "python3.13").symlink_to(tools / "bin/gh")
                 inherited = managed if policy and case not in (
                     "read-only-unverified-executor", "independent-conflict",
                 ) else "/usr/bin:/bin"
