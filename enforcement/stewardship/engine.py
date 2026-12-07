@@ -619,7 +619,10 @@ class StewardshipEngine:
         return sanitized
 
     def _timestamp(self) -> str:
-        return self._clock().astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        instant = self._clock()
+        if instant.utcoffset() is None:
+            raise ValueError("stewardship clock must be timezone-aware")
+        return instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _resolve_validation_command(instructions: str) -> tuple[str, ...] | None:
