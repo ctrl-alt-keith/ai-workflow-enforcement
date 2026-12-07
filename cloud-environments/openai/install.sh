@@ -68,6 +68,12 @@ EOF
 python_version=3.13.16
 UV_PYTHON_BIN_DIR="$TOOLS/bin" uv --system-certs --no-config --no-cache python install \
   --install-dir "$TOOLS/python" "cpython@$python_version"
+for default_python in "$TOOLS/bin/python" "$TOOLS/bin/python3"; do
+  if [[ -L "$default_python" && "$(realpath -- "$default_python")" == "$TOOLS/python/"* ]]; then
+    echo "Cloud Setup would override the platform default ${default_python##*/}" >&2
+    exit 1
+  fi
+done
 managed_python="$TOOLS/bin/python3.13"
 if [[ ! -x "$managed_python" || "$(realpath -- "$managed_python")" != "$TOOLS/python/"* ]]; then
   echo "Cloud Setup did not install the managed python3.13 entrypoint" >&2

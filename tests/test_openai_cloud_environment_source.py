@@ -58,13 +58,23 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             bin_dir.mkdir()
             managed = tools / "python/cpython/bin/python3.13"
             managed.parent.mkdir(parents=True)
+            venv_command = tools / "venv-command"
+            venv_command.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                '  "-I -c "*) test -z "${FIXTURE_WRONG_VERSION:-}" || exit 7 ;;\n'
+                '  "-I -m pip --version") test -z "${FIXTURE_BROKEN_PIP_MODULE:-}" || exit 8 ;;\n'
+                '  "--version") exit 0 ;;\n'
+                '  *) exit 6 ;;\n'
+                'esac\n'
+            )
+            venv_command.chmod(0o755)
             managed.write_text(
                 "#!/bin/sh\n"
                 'test "$*" = "-I -m venv $4" || exit 4\n'
                 'test "$PIP_CONFIG_FILE" = /dev/null && test "$PIP_NO_INDEX" = 1 || exit 5\n'
                 'mkdir -p "$4/bin"\n'
-                'printf "#!/bin/sh\\nexit 0\\n" > "$4/bin/python"\n'
-                'chmod +x "$4/bin/python"\n'
+                'cp "$TOOLS/venv-command" "$4/bin/python"\n'
                 'if [ -z "${FIXTURE_MISSING_PIP:-}" ]; then\n'
                 '  cp "$4/bin/python" "$4/bin/pip"\n'
                 'fi\n'
@@ -82,6 +92,8 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                 "link = bin_dir / 'python3.13'\n"
                 "if not link.is_symlink():\n"
                 "    link.symlink_to(tools / 'python/cpython/bin/python3.13')\n"
+                "if os.environ.get('FIXTURE_DEFAULT_ALIAS'):\n"
+                "    (bin_dir / 'python3').symlink_to(link)\n"
             )
             uv.chmod(0o755)
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "TOOLS": str(tools)}
@@ -99,6 +111,12 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse((bin_dir / "python").exists())
                 self.assertFalse((bin_dir / "python3").exists())
+            self.assertEqual(run_setup(FIXTURE_WRONG_VERSION="1").returncode, 7)
+            self.assertEqual(run_setup(FIXTURE_BROKEN_PIP_MODULE="1").returncode, 8)
+            default_alias = run_setup(FIXTURE_DEFAULT_ALIAS="1")
+            self.assertNotEqual(default_alias.returncode, 0)
+            self.assertIn("would override the platform default python3", default_alias.stderr)
+            (bin_dir / "python3").unlink()
             missing_pip = run_setup(FIXTURE_MISSING_PIP="1")
             self.assertNotEqual(missing_pip.returncode, 0)
             self.assertIn("/bin/pip", missing_pip.stderr)
