@@ -21,7 +21,8 @@
       "claude.ai",
       "github.com",
       "keyserver.ubuntu.com",
-      "openai.com"
+      "openai.com",
+      "packages.gitlab.com"
     ]
   }
 }
