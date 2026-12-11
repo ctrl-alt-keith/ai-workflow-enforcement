@@ -6,6 +6,7 @@ import json
 from unittest import TestCase, mock
 import urllib.error
 
+from enforcement import creation_scope_gate as gate
 from enforcement import creation_scope_probe as proof
 from enforcement import hosted_publisher as host
 
@@ -194,17 +195,19 @@ class ScopeProofTests(TestCase):
 
     def test_hosted_mode_is_inert_and_existing_modes_unchanged(self):
         env = {"PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only"}',
+               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
                "PUBLISH_LANE": "repo-create-browser-vm",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "1915588",
-               "GITHUB_ACTOR": "keith-minnig", "GITHUB_TRIGGERING_ACTOR": "keith-minnig"}
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
+               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
         with self.assertRaisesRegex(host.HostError, "not authorized"):
             host.request_from_env(env, object())
         for marker in (False, 0, "", "unqualified"):
             with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", marker):
                 with self.assertRaisesRegex(host.HostError, "not authorized"):
                     host.request_from_env(env, object())
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"):
+        authorization = gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                           expiry())
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", authorization):
             self.assertEqual(host.request_from_env(env, object()), (None, None))
             for change in ({"PUBLISH_LANE": "other"},
                            {"PUBLISH_REQUEST_JSON": '{"scope_probe":"other"}'},
@@ -218,14 +221,14 @@ class ScopeProofTests(TestCase):
         env = {"PATH": "/usr/bin", "OP_SERVICE_ACCOUNT_TOKEN": "synthetic-broker",
                "PUBLISH_APP_KEY_REF": "op://synthetic/app-key",
                "PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only"}',
+               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
                "PUBLISH_LANE": "repo-create-browser-vm",
                "PUBLISH_HOST_SHA": sha, "PUBLISH_ENGINE_SHA": sha,
                "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": host.HOST_REPOSITORY,
                "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": sha,
                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "1915588",
-               "GITHUB_ACTOR": "keith-minnig", "GITHUB_TRIGGERING_ACTOR": "keith-minnig"}
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
+               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
         with mock.patch.object(host, "_broker_read") as read:
             with self.assertRaisesRegex(host.HostError, "not authorized"):
                 host.run(env, object(), None, None, scope_probe=True)
@@ -233,7 +236,10 @@ class ScopeProofTests(TestCase):
         with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
              mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
-             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"), \
+             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  expiry())), \
+             mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
              mock.patch.object(proof, "prove", return_value={"result": "narrow_token_minted_and_revoked"}):
             self.assertEqual(host.run(env, object(), None, None, scope_probe=True)["result"],
                              "narrow_token_minted_and_revoked")

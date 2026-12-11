@@ -14,7 +14,8 @@ import tempfile
 import time
 
 HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
-# A separate owner-approved, reviewed revision must bind this before any proof.
+# A separate owner-approved, reviewed revision must bind a short-lived
+# creation_scope_gate.Authorization before any proof.
 SCOPE_PROOF_AUTHORIZATION = None
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
@@ -140,20 +141,25 @@ def request_from_env(env, publisher):
     if len(raw) > 8192:
         raise HostError("hosted publisher request invalid")
     if mode == "hosted-scope-probe":
-        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, str)
-                or not re.fullmatch(r"CAK-424/[A-Za-z0-9._-]{8,100}",
-                                    SCOPE_PROOF_AUTHORIZATION)
+        from enforcement import creation_scope_gate
+        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, creation_scope_gate.Authorization)
                 or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-                or env.get("GITHUB_ACTOR_ID") != "1915588"
-                or env.get("GITHUB_ACTOR") != "keith-minnig"
-                or env.get("GITHUB_TRIGGERING_ACTOR") != "keith-minnig"
+                or env.get("GITHUB_ACTOR_ID") != "41898282"
+                or env.get("GITHUB_ACTOR") != "github-actions[bot]"
+                or env.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]"
                 or env.get("PUBLISH_LANE") != "repo-create-browser-vm"):
             raise HostError("scope proof not authorized or host differs")
         try:
             document = json.loads(raw)
         except (ValueError, TypeError):
             raise HostError("scope proof request invalid") from None
-        if document != {"scope_probe": "repository_creation_only"}:
+        if (not isinstance(document, dict)
+                or set(document) != {"scope_probe", "source_run_id", "source_comment_id"}
+                or document["scope_probe"] != "repository_creation_only"
+                or type(document["source_run_id"]) is not int
+                or type(document["source_comment_id"]) is not int
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_run_id"]))
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_comment_id"]))):
             raise HostError("scope proof request invalid")
         return None, None
     try:
@@ -352,10 +358,16 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
     if scope_probe:
         host_gate(env)
         request_from_env(env, publisher)
-        from enforcement import creation_scope_probe
-        if Path(creation_scope_probe.__file__).resolve() != (
-                Path(__file__).resolve().with_name("creation_scope_probe.py")):
+        from enforcement import creation_scope_gate, creation_scope_probe
+        if (Path(creation_scope_probe.__file__).resolve() != (
+                Path(__file__).resolve().with_name("creation_scope_probe.py"))
+                or Path(creation_scope_gate.__file__).resolve() != (
+                    Path(__file__).resolve().with_name("creation_scope_gate.py"))):
             raise HostError("pinned scope proof module mismatch")
+        try:
+            gate_receipt = creation_scope_gate.verify(env, SCOPE_PROOF_AUTHORIZATION)
+        except creation_scope_gate.GateError as error:
+            raise HostError(str(error)) from None
     else:
         api = publisher.github_api if api is None else api
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
@@ -374,7 +386,7 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
         jwt = _app_jwt(app_key)
         if scope_probe:
             try:
-                return creation_scope_probe.prove(jwt)
+                return {**gate_receipt, **creation_scope_probe.prove(jwt)}
             except creation_scope_probe.ProbeError as error:
                 raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)
