@@ -33,6 +33,7 @@ class GateError(RuntimeError):
 class Authorization:
     decision_id: str
     source_workflow_sha256: str
+    publisher_workflow_sha256: str
     target: str = "ctrl-alt-keith/browser-vm"
 
 
@@ -48,6 +49,7 @@ def github_get(path, token):
     paths = (rf"{prefix}/actions/runs/[1-9][0-9]*(/jobs\?per_page=100)?",
              rf"{prefix}/actions/workflows/pr-publisher\.yml/runs\?per_page=100",
              rf"{prefix}/contents/\.github/workflows/cak424-create-bridge\.yml\?ref=[0-9a-f]{{40}}",
+             rf"{prefix}/contents/\.github/workflows/pr-publisher\.yml\?ref=[0-9a-f]{{40}}",
              rf"{prefix}/issues/comments/[1-9][0-9]*",
              rf"{prefix}/issues/67/comments\?per_page=100")
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,4096}={0,2}", token):
@@ -100,6 +102,29 @@ def _request(env):
     return document
 
 
+def _workflow_bytes(contents):
+    if not isinstance(contents, dict) or contents.get("encoding") != "base64":
+        raise GateError("workflow content unavailable")
+    try:
+        return base64.b64decode(contents["content"].replace("\n", ""), validate=True)
+    except (KeyError, AttributeError, ValueError, binascii.Error):
+        raise GateError("workflow content invalid") from None
+
+
+def _publisher_digest(contents, engine_sha):
+    try:
+        value = _workflow_bytes(contents).decode("utf-8")
+        prefix, scope = value.split("\n  create_browser_vm:\n", 1)
+    except (UnicodeError, ValueError):
+        raise GateError("publisher workflow shape differs") from None
+    pattern = r"(?m)^(          (?:ref|PUBLISH_ENGINE_SHA): )([0-9a-f]{40})$"
+    pins = re.findall(pattern, scope)
+    if len(pins) != 3 or any(sha != engine_sha for _, sha in pins):
+        raise GateError("publisher engine pins differ")
+    normalized = re.sub(pattern, lambda match: match.group(1) + "<REVIEWED_ENGINE_SHA>", scope)
+    return hashlib.sha256((prefix + "\n  create_browser_vm:\n" + normalized).encode()).hexdigest()
+
+
 def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
     """Bind one immutable source/comment and reject visible prior create runs."""
     if (not isinstance(authorization, Authorization)
@@ -107,7 +132,9 @@ def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
             or not re.fullmatch(r"CAK-424/[A-Za-z0-9._-]{8,100}", authorization.decision_id)
             or authorization.target != "ctrl-alt-keith/browser-vm"
             or not isinstance(authorization.source_workflow_sha256, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", authorization.source_workflow_sha256)):
+            or not re.fullmatch(r"[0-9a-f]{64}", authorization.source_workflow_sha256)
+            or not isinstance(authorization.publisher_workflow_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", authorization.publisher_workflow_sha256)):
         raise GateError("create authorization absent or invalid")
     now = dt.datetime.now(dt.timezone.utc) if now is None else now
     host_sha, run_id = env.get("GITHUB_SHA", ""), env.get("GITHUB_RUN_ID", "")
@@ -153,14 +180,12 @@ def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
                        and step.get("conclusion") == "success" for step in listed[0]["steps"])):
         raise GateError("source dispatch job differs")
     contents = get(f"{prefix}/contents/.github/workflows/{SOURCE_WORKFLOW}?ref={host_sha}", token)
-    if not isinstance(contents, dict) or contents.get("encoding") != "base64":
-        raise GateError("source workflow content unavailable")
-    try:
-        source_bytes = base64.b64decode(contents["content"].replace("\n", ""), validate=True)
-    except (KeyError, AttributeError, ValueError, binascii.Error):
-        raise GateError("source workflow content invalid") from None
+    source_bytes = _workflow_bytes(contents)
     if hashlib.sha256(source_bytes).hexdigest() != authorization.source_workflow_sha256:
         raise GateError("source workflow revision differs")
+    publisher = get(f"{prefix}/contents/.github/workflows/{PUBLISHER_WORKFLOW}?ref={host_sha}", token)
+    if _publisher_digest(publisher, env.get("PUBLISH_ENGINE_SHA", "")) != authorization.publisher_workflow_sha256:
+        raise GateError("publisher workflow revision differs")
     comment = get(f"{prefix}/issues/comments/{comment_id}", token)
     comments = get(f"{prefix}/issues/67/comments?per_page=100", token)
     if (not isinstance(comment, dict) or comment.get("id") != comment_id

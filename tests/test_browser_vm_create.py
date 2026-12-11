@@ -87,15 +87,18 @@ class CreateTests(unittest.TestCase):
             with self.assertRaisesRegex(host.HostError, "synthetic stop"):
                 host.run(runtime, object(), None, None, create_browser_vm=True)
             read.assert_not_called()
-        with mock.patch.object(gate, "verify", return_value={"publisher_run_id": 789}), \
+        with mock.patch.object(gate, "verify", return_value={"publisher_run_id": 789}) as verify, \
              mock.patch.object(host, "_broker_read", return_value=b"synthetic-key") as read, \
              mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
-             mock.patch.object(creator, "create", return_value={"result": "private_repository_created"}):
+             mock.patch.object(creator, "create", side_effect=lambda jwt, allow_create: (
+                 {"result": "private_repository_created"} if allow_create()
+                 else (_ for _ in ()).throw(AssertionError("recheck failed")))):
             self.assertEqual(host.run(runtime, object(), None, None,
                                       create_browser_vm=True)["result"],
                              "private_repository_created")
             self.assertEqual(read.call_count, 1)
+            self.assertEqual(verify.call_count, 2)
 
     def test_fixed_private_create_readback_and_revoke(self):
         fake = Transport()
@@ -120,7 +123,8 @@ class CreateTests(unittest.TestCase):
         fake = Transport()
         with self.assertRaisesRegex(creator.CreateError, "authorization"):
             creator.create("synthetic-jwt", transport=fake, allow_create=lambda: False)
-        self.assertEqual([c[0] for c in fake.calls], ["GET", "GET"])
+        self.assertEqual([c[0] for c in fake.calls],
+                         ["GET", "GET", "POST", "GET", "DELETE"])
 
     def test_uncertain_create_or_readback_never_retries_and_revokes(self):
         for fake in (Transport(create_error=RuntimeError("synthetic-secret")),

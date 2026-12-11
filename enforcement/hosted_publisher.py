@@ -21,6 +21,7 @@ HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
 CREATE_AUTHORIZATION = CreateAuthorization(
     decision_id="CAK-424/browser-vm-create-v1",
     source_workflow_sha256="291c6a3f883effe419c6ceead84ff50b1f9b921a41690ab187cff19c6d75cdb1",
+    publisher_workflow_sha256="b631b99f990fffadd86b6981ba85e6acb68c0b90e1de724e804b4f3efd756f2a",
 )
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
@@ -391,7 +392,14 @@ def run(env, publisher, request, evidence, *, api=None, create_browser_vm=False)
         jwt = _app_jwt(app_key)
         if create_browser_vm:
             try:
-                return {**gate_receipt, **browser_vm_create.create(jwt)}
+                def recheck():
+                    try:
+                        return browser_vm_create_gate.verify(
+                            env, CREATE_AUTHORIZATION) == gate_receipt
+                    except browser_vm_create_gate.GateError:
+                        return False
+                return {**gate_receipt, **browser_vm_create.create(
+                    jwt, allow_create=recheck)}
             except browser_vm_create.CreateError as error:
                 raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)

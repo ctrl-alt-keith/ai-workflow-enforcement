@@ -133,10 +133,9 @@ def create(jwt, *, transport=api, allow_create=None):
             or not isinstance(installation.get("permissions"), dict)
             or installation["permissions"].get("repository_creation") != "write"):
         raise CreateError("organization installation identity, selection or grant differs")
-    if allow_create is not None and not allow_create():
-        raise CreateError("repository creation authorization absent")
     token = None
     create_started = False
+    created_id = None
     try:
         try:
             _, grant = transport("POST", f"/app/installations/{installation['id']}/access_tokens",
@@ -163,8 +162,9 @@ def create(jwt, *, transport=api, allow_create=None):
         status, readback = transport("GET", f"/repos/{TARGET}", token)
         if status != 200 or not _repository(readback) or readback["id"] != created["id"]:
             raise CreateUncertain()
+        created_id = readback["id"]
         return {"result": "private_repository_created", "repository": TARGET,
-                "repository_id": readback["id"], "private": True,
+                "repository_id": created_id, "private": True,
                 "app_id": APP_ID, "installation_id": installation["id"]}
     except CreateUncertain:
         raise
@@ -177,4 +177,6 @@ def create(jwt, *, transport=api, allow_create=None):
             try:
                 transport("DELETE", "/installation/token", token)
             except Exception:
-                raise CreateError("token revocation uncertain; reconcile target; do not retry") from None
+                detail = f"; repository_id={created_id}" if created_id is not None else ""
+                raise CreateError("token revocation uncertain" + detail +
+                                  "; reconcile target; do not retry") from None

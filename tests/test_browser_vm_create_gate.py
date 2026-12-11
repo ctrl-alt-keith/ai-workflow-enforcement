@@ -14,9 +14,17 @@ class GateTests(unittest.TestCase):
         self.now = datetime.now(timezone.utc)
         self.sha = "a" * 40
         self.source_bytes = b"synthetic approved source"
+        self.publisher_bytes = ("name: synthetic publisher\n  create_browser_vm:\n"
+                                + "          ref: " + self.sha + "\n"
+                                + "          PUBLISH_ENGINE_SHA: " + self.sha + "\n"
+                                + "          PUBLISH_ENGINE_SHA: " + self.sha + "\n").encode()
+        self.publisher_contents = {"encoding": "base64", "content": base64.b64encode(
+            self.publisher_bytes).decode()}
         self.approval = gate.Authorization("CAK-424/synthetic-create-decision",
-                                           hashlib.sha256(self.source_bytes).hexdigest())
+                                           hashlib.sha256(self.source_bytes).hexdigest(),
+                                           gate._publisher_digest(self.publisher_contents, self.sha))
         self.env = {"GITHUB_SHA": self.sha, "GITHUB_RUN_ID": "456",
+                    "PUBLISH_ENGINE_SHA": self.sha,
                     "GITHUB_RUN_ATTEMPT": "1", "GITHUB_TOKEN": "synthetic-actions-token",
                     "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_ACTOR_ID": str(gate.BOT_ID),
                     "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]",
@@ -65,6 +73,8 @@ class GateTests(unittest.TestCase):
         if path.endswith("/runs/456"):
             return self.current
         if "/contents/" in path:
+            if "pr-publisher.yml" in path:
+                return self.publisher_contents
             return self.contents
         if path.endswith("/issues/comments/789"):
             return self.comment
@@ -100,11 +110,18 @@ class GateTests(unittest.TestCase):
         self.contents = {"encoding": "base64", "content": base64.b64encode(b"drift").decode()}
         with self.assertRaisesRegex(gate.GateError, "revision differs"):
             self.verify()
+        self.contents = {"encoding": "base64", "content": base64.b64encode(self.source_bytes).decode()}
+        self.publisher_contents = {"encoding": "base64", "content": base64.b64encode(
+            self.publisher_bytes.replace(b"synthetic publisher", b"drift publisher")).decode()}
+        with self.assertRaisesRegex(gate.GateError, "publisher workflow revision"):
+            self.verify()
 
     def test_transport_is_not_approval_and_no_arbitrary_request(self):
-        for document in (None, gate.Authorization("bad", self.approval.source_workflow_sha256),
+        for document in (None, gate.Authorization("bad", self.approval.source_workflow_sha256,
+                                                 self.approval.publisher_workflow_sha256),
                          gate.Authorization(self.approval.decision_id,
-                                            self.approval.source_workflow_sha256, "other")):
+                                            self.approval.source_workflow_sha256,
+                                            self.approval.publisher_workflow_sha256, "other")):
             with self.assertRaisesRegex(gate.GateError, "authorization"):
                 self.verify(approval=document)
         for change in ({"GITHUB_ACTOR_ID": "1"}, {"GITHUB_RUN_ATTEMPT": "2"},
@@ -116,6 +133,23 @@ class GateTests(unittest.TestCase):
                      "/repos/ctrl-alt-keith/other/actions/runs/1"):
             with self.assertRaisesRegex(gate.GateError, "outside create gate"):
                 gate.github_get(path, "synthetic-actions-token")
+
+    def test_incomplete_inventory_and_wrong_engine_pin_stop(self):
+        original = self.history
+        self.history = {"total_count": 101, "workflow_runs": original["workflow_runs"]}
+        with self.assertRaisesRegex(gate.GateError, "history incomplete"):
+            self.verify()
+        self.history = original
+        original_get = self.get
+        def many_comments(path, token):
+            if path.endswith("/issues/67/comments?per_page=100"):
+                return [self.comment] * 100
+            return original_get(path, token)
+        with self.assertRaisesRegex(gate.GateError, "comment missing"):
+            gate.verify(self.env, self.approval, get=many_comments, now=self.now)
+        with self.assertRaisesRegex(gate.GateError, "engine pins differ"):
+            gate.verify(dict(self.env, PUBLISH_ENGINE_SHA="b" * 40), self.approval,
+                        get=self.get, now=self.now)
 
 
 if __name__ == "__main__":
