@@ -140,7 +140,9 @@ def request_from_env(env, publisher):
     if len(raw) > 8192:
         raise HostError("hosted publisher request invalid")
     if mode == "hosted-scope-probe":
-        if (SCOPE_PROOF_AUTHORIZATION is None
+        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, str)
+                or not re.fullmatch(r"CAK-424/[A-Za-z0-9._-]{8,100}",
+                                    SCOPE_PROOF_AUTHORIZATION)
                 or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
                 or env.get("GITHUB_ACTOR_ID") != "1915588"
                 or env.get("GITHUB_ACTOR") != "keith-minnig"
@@ -350,6 +352,10 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
     if scope_probe:
         host_gate(env)
         request_from_env(env, publisher)
+        from enforcement import creation_scope_probe
+        if Path(creation_scope_probe.__file__).resolve() != (
+                Path(__file__).resolve().with_name("creation_scope_probe.py")):
+            raise HostError("pinned scope proof module mismatch")
     else:
         api = publisher.github_api if api is None else api
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
@@ -367,7 +373,6 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
             raise HostError("App key fingerprint mismatch")
         jwt = _app_jwt(app_key)
         if scope_probe:
-            from enforcement import creation_scope_probe
             try:
                 return creation_scope_probe.prove(jwt)
             except creation_scope_probe.ProbeError as error:

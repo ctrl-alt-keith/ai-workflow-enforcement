@@ -16,16 +16,20 @@ def expiry():
 
 class FakeTransport:
     def __init__(self, *, permissions=None, mint_error=None, revoke_error=False,
+                 token="synthetic-token",
                  installation_grant="write", app_id=proof.APP_ID):
         self.calls = []
         self.permissions = ({"repository_creation": "write", "metadata": "read"}
                             if permissions is None else permissions)
         self.mint_error = mint_error
         self.revoke_error = revoke_error
+        self.token = token
         self.installation_grant = installation_grant
         self.app_id = app_id
 
     def __call__(self, method, path, bearer, payload=None):
+        if bearer != (self.token if method == "DELETE" else "synthetic-jwt"):
+            raise AssertionError("wrong proof bearer")
         self.calls.append((method, path, payload))
         if method == "GET" and path == "/app":
             return {"id": self.app_id, "slug": proof.APP_SLUG,
@@ -39,7 +43,7 @@ class FakeTransport:
         if method == "POST" and path == "/app/installations/42/access_tokens":
             if self.mint_error is not None:
                 raise self.mint_error
-            return {"token": "synthetic-token", "permissions": self.permissions,
+            return {"token": self.token, "permissions": self.permissions,
                     "expires_at": expiry()}
         if method == "DELETE" and path == "/installation/token":
             if self.revoke_error:
@@ -49,6 +53,14 @@ class FakeTransport:
 
 
 class ScopeProofTests(TestCase):
+    def test_app_identity_pin_and_expiry_boundaries(self):
+        self.assertEqual(proof.APP_CLIENT_ID, host.APP_CLIENT_ID)
+        self.assertTrue(proof.valid_expiry(expiry()))
+        for value in ("garbage", "2020-01-01T00:00:00Z",
+                      (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat(),
+                      datetime.now().isoformat()):
+            self.assertFalse(proof.valid_expiry(value))
+
     def test_exact_mint_and_revoke_with_no_create_endpoint(self):
         fake = FakeTransport()
         result = proof.prove("synthetic-jwt", transport=fake)
@@ -87,6 +99,11 @@ class ScopeProofTests(TestCase):
         with self.assertRaisesRegex(proof.ProbeError, "revocation uncertain"):
             proof.prove("synthetic-jwt", transport=fake)
         self.assertEqual([c[0] for c in fake.calls], ["GET", "GET", "POST", "DELETE"])
+        for token in ("line\r\ninjection", "with space", ""):
+            fake = FakeTransport(token=token)
+            with self.assertRaisesRegex(proof.ProbeError, "cannot be safely revoked"):
+                proof.prove("synthetic-jwt", transport=fake)
+            self.assertEqual([c[0] for c in fake.calls], ["GET", "GET", "POST"])
 
     def test_identity_and_allowlist_stop_before_mint_or_create(self):
         for fake in (FakeTransport(app_id=1), FakeTransport(installation_grant="read")):
@@ -183,7 +200,11 @@ class ScopeProofTests(TestCase):
                "GITHUB_ACTOR": "keith-minnig", "GITHUB_TRIGGERING_ACTOR": "keith-minnig"}
         with self.assertRaisesRegex(host.HostError, "not authorized"):
             host.request_from_env(env, object())
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "synthetic-owner-approval"):
+        for marker in (False, 0, "", "unqualified"):
+            with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", marker):
+                with self.assertRaisesRegex(host.HostError, "not authorized"):
+                    host.request_from_env(env, object())
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"):
             self.assertEqual(host.request_from_env(env, object()), (None, None))
             for change in ({"PUBLISH_LANE": "other"},
                            {"PUBLISH_REQUEST_JSON": '{"scope_probe":"other"}'},
@@ -212,7 +233,7 @@ class ScopeProofTests(TestCase):
         with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
              mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
-             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "synthetic-owner-approval"), \
+             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"), \
              mock.patch.object(proof, "prove", return_value={"result": "narrow_token_minted_and_revoked"}):
             self.assertEqual(host.run(env, object(), None, None, scope_probe=True)["result"],
                              "narrow_token_minted_and_revoked")
