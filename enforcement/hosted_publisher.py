@@ -13,9 +13,17 @@ import sys
 import tempfile
 import time
 
+from enforcement.creation_scope_gate import Authorization
+
 HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
-# A separate owner-approved, reviewed revision must bind this before any proof.
-SCOPE_PROOF_AUTHORIZATION = None
+# This candidate becomes authority only after exact-head owner approval and
+# guarded merge. It expires even if the reviewed activation cannot run.
+SCOPE_PROOF_AUTHORIZATION = Authorization(
+    decision_id="CAK-424/browser-vm-scope-20261211",
+    source_workflow_sha256="5f9089dadaa8d42d241cf5666fe118c523ffc2fb6360f2e0b6bf58e8197089db",
+    not_before="2026-12-11T23:00:00Z",
+    expires_at="2026-12-12T23:00:00Z",
+)
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
 TOKEN_PERMISSIONS = {"contents": "write", "pull_requests": "write",
@@ -140,20 +148,25 @@ def request_from_env(env, publisher):
     if len(raw) > 8192:
         raise HostError("hosted publisher request invalid")
     if mode == "hosted-scope-probe":
-        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, str)
-                or not re.fullmatch(r"CAK-424/[A-Za-z0-9._-]{8,100}",
-                                    SCOPE_PROOF_AUTHORIZATION)
+        from enforcement import creation_scope_gate
+        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, creation_scope_gate.Authorization)
                 or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-                or env.get("GITHUB_ACTOR_ID") != "1915588"
-                or env.get("GITHUB_ACTOR") != "keith-minnig"
-                or env.get("GITHUB_TRIGGERING_ACTOR") != "keith-minnig"
+                or env.get("GITHUB_ACTOR_ID") != "41898282"
+                or env.get("GITHUB_ACTOR") != "github-actions[bot]"
+                or env.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]"
                 or env.get("PUBLISH_LANE") != "repo-create-browser-vm"):
             raise HostError("scope proof not authorized or host differs")
         try:
             document = json.loads(raw)
         except (ValueError, TypeError):
             raise HostError("scope proof request invalid") from None
-        if document != {"scope_probe": "repository_creation_only"}:
+        if (not isinstance(document, dict)
+                or set(document) != {"scope_probe", "source_run_id", "source_comment_id"}
+                or document["scope_probe"] != "repository_creation_only"
+                or type(document["source_run_id"]) is not int
+                or type(document["source_comment_id"]) is not int
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_run_id"]))
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_comment_id"]))):
             raise HostError("scope proof request invalid")
         return None, None
     try:
@@ -352,10 +365,16 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
     if scope_probe:
         host_gate(env)
         request_from_env(env, publisher)
-        from enforcement import creation_scope_probe
-        if Path(creation_scope_probe.__file__).resolve() != (
-                Path(__file__).resolve().with_name("creation_scope_probe.py")):
+        from enforcement import creation_scope_gate, creation_scope_probe
+        if (Path(creation_scope_probe.__file__).resolve() != (
+                Path(__file__).resolve().with_name("creation_scope_probe.py"))
+                or Path(creation_scope_gate.__file__).resolve() != (
+                    Path(__file__).resolve().with_name("creation_scope_gate.py"))):
             raise HostError("pinned scope proof module mismatch")
+        try:
+            gate_receipt = creation_scope_gate.verify(env, SCOPE_PROOF_AUTHORIZATION)
+        except creation_scope_gate.GateError as error:
+            raise HostError(str(error)) from None
     else:
         api = publisher.github_api if api is None else api
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
@@ -363,6 +382,8 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
     if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and not scope_probe and
                                                not env.get("PUBLISH_SIGNER_KEY_REF")):
         raise HostError("credential reference unavailable")
+    if scope_probe and not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
+        raise HostError("scope proof authorization absent or expired")
     with tempfile.TemporaryDirectory(prefix="hosted-publisher-") as temporary:
         scratch = Path(temporary)
         broker_env = {"PATH": env.get("PATH", ""), "HOME": str(scratch),
@@ -374,7 +395,12 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
         jwt = _app_jwt(app_key)
         if scope_probe:
             try:
-                return creation_scope_probe.prove(jwt)
+                if not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
+                    raise HostError("scope proof authorization absent or expired")
+                return {**gate_receipt, **creation_scope_probe.prove(
+                    jwt,
+                    allow_mint=lambda: creation_scope_gate.authorization_current(
+                        SCOPE_PROOF_AUTHORIZATION))}
             except creation_scope_probe.ProbeError as error:
                 raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)

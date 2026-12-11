@@ -6,6 +6,7 @@ import json
 from unittest import TestCase, mock
 import urllib.error
 
+from enforcement import creation_scope_gate as gate
 from enforcement import creation_scope_probe as proof
 from enforcement import hosted_publisher as host
 
@@ -71,6 +72,12 @@ class ScopeProofTests(TestCase):
         self.assertNotIn("synthetic-token", str(result))
         for method, path, _ in fake.calls:
             self.assertNotIn("/repos", path)
+
+    def test_expired_after_identity_reads_never_mints(self):
+        fake = FakeTransport()
+        with self.assertRaisesRegex(proof.ProbeError, "authorization absent or expired"):
+            proof.prove("synthetic-jwt", transport=fake, allow_mint=lambda: False)
+        self.assertEqual([call[0] for call in fake.calls], ["GET", "GET"])
 
     def test_invalid_scope_and_explicit_rejection_revoke_returned_token(self):
         for permissions in ({}, {"metadata": "read"},
@@ -194,17 +201,19 @@ class ScopeProofTests(TestCase):
 
     def test_hosted_mode_is_inert_and_existing_modes_unchanged(self):
         env = {"PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only"}',
+               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
                "PUBLISH_LANE": "repo-create-browser-vm",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "1915588",
-               "GITHUB_ACTOR": "keith-minnig", "GITHUB_TRIGGERING_ACTOR": "keith-minnig"}
-        with self.assertRaisesRegex(host.HostError, "not authorized"):
-            host.request_from_env(env, object())
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
+               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
+        self.assertIsInstance(host.SCOPE_PROOF_AUTHORIZATION, gate.Authorization)
+        self.assertEqual(host.request_from_env(env, object()), (None, None))
         for marker in (False, 0, "", "unqualified"):
             with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", marker):
                 with self.assertRaisesRegex(host.HostError, "not authorized"):
                     host.request_from_env(env, object())
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"):
+        authorization = gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                           datetime.now(timezone.utc).isoformat(), expiry())
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", authorization):
             self.assertEqual(host.request_from_env(env, object()), (None, None))
             for change in ({"PUBLISH_LANE": "other"},
                            {"PUBLISH_REQUEST_JSON": '{"scope_probe":"other"}'},
@@ -218,24 +227,54 @@ class ScopeProofTests(TestCase):
         env = {"PATH": "/usr/bin", "OP_SERVICE_ACCOUNT_TOKEN": "synthetic-broker",
                "PUBLISH_APP_KEY_REF": "op://synthetic/app-key",
                "PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only"}',
+               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
                "PUBLISH_LANE": "repo-create-browser-vm",
                "PUBLISH_HOST_SHA": sha, "PUBLISH_ENGINE_SHA": sha,
                "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": host.HOST_REPOSITORY,
                "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": sha,
                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "1915588",
-               "GITHUB_ACTOR": "keith-minnig", "GITHUB_TRIGGERING_ACTOR": "keith-minnig"}
-        with mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "not authorized"):
+               "PUBLISH_SOURCE_RUN_ID": "123",
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
+               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
+        with mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()
+        with mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
+             mock.patch.object(gate, "authorization_current", return_value=False), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "authorization absent or expired"):
                 host.run(env, object(), None, None, scope_probe=True)
             read.assert_not_called()
         with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
              mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
-             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", "CAK-424/synthetic-owner-approval"), \
+             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
+                                                  expiry())), \
+             mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
              mock.patch.object(proof, "prove", return_value={"result": "narrow_token_minted_and_revoked"}):
             self.assertEqual(host.run(env, object(), None, None, scope_probe=True)["result"],
                              "narrow_token_minted_and_revoked")
             self.assertEqual(read.call_count, 1)
             self.assertEqual(read.call_args.args[0], env["PUBLISH_APP_KEY_REF"])
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
+                                                  expiry())), \
+             mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
+                                                  expiry())), \
+             mock.patch.object(gate, "__file__", "/tmp/unreviewed.py"), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "module mismatch"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()

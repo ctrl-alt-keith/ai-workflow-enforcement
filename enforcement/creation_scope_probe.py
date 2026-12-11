@@ -120,7 +120,7 @@ def valid_expiry(value):
     return dt.timedelta(0) < remaining <= dt.timedelta(hours=1, minutes=1)
 
 
-def prove(jwt, transport=api):
+def prove(jwt, transport=api, allow_mint=None):
     """Read App identity, mint once with exact scope, and revoke on return."""
     app = transport("GET", "/app", jwt)
     if (not isinstance(app, dict) or app.get("id") != APP_ID
@@ -139,6 +139,8 @@ def prove(jwt, transport=api):
             or not isinstance(installation.get("permissions"), dict)
             or installation["permissions"].get("repository_creation") != "write"):
         raise ProbeError("organization installation identity or grant differs")
+    if allow_mint is not None and not allow_mint():
+        raise ProbeError("scope proof authorization absent or expired")
     try:
         grant = transport("POST", f"/app/installations/{installation['id']}/access_tokens",
                           jwt, {"permissions": REQUESTED})
