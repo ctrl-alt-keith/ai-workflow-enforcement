@@ -206,7 +206,7 @@ class ScopeProofTests(TestCase):
                 with self.assertRaisesRegex(host.HostError, "not authorized"):
                     host.request_from_env(env, object())
         authorization = gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
-                                           expiry())
+                                           datetime.now(timezone.utc).isoformat(), expiry())
         with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", authorization):
             self.assertEqual(host.request_from_env(env, object()), (None, None))
             for change in ({"PUBLISH_LANE": "other"},
@@ -227,6 +227,7 @@ class ScopeProofTests(TestCase):
                "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": host.HOST_REPOSITORY,
                "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": sha,
                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123",
+               "PUBLISH_SOURCE_RUN_ID": "123",
                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
                "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
         with mock.patch.object(host, "_broker_read") as read:
@@ -238,6 +239,7 @@ class ScopeProofTests(TestCase):
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
              mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
                                gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
                                                   expiry())), \
              mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
              mock.patch.object(proof, "prove", return_value={"result": "narrow_token_minted_and_revoked"}):
@@ -245,3 +247,21 @@ class ScopeProofTests(TestCase):
                              "narrow_token_minted_and_revoked")
             self.assertEqual(read.call_count, 1)
             self.assertEqual(read.call_args.args[0], env["PUBLISH_APP_KEY_REF"])
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
+                                                  expiry())), \
+             mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()
+        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
+                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
+                                                  datetime.now(timezone.utc).isoformat(),
+                                                  expiry())), \
+             mock.patch.object(gate, "__file__", "/tmp/unreviewed.py"), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "module mismatch"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()
