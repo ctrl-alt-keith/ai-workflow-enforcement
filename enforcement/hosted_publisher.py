@@ -14,6 +14,8 @@ import tempfile
 import time
 
 HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
+# A separate owner-approved, reviewed revision must bind this before any proof.
+SCOPE_PROOF_AUTHORIZATION = None
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
 TOKEN_PERMISSIONS = {"contents": "write", "pull_requests": "write",
@@ -132,11 +134,26 @@ def pinned_publisher(workspace, expected_sha):
 
 def request_from_env(env, publisher):
     mode = env.get("PUBLISH_MODE")
-    if mode not in ("hosted-publish", "hosted-finalize"):
+    if mode not in ("hosted-publish", "hosted-finalize", "hosted-scope-probe"):
         raise HostError("hosted publisher mode invalid")
     raw = env.get("PUBLISH_REQUEST_JSON", "")
     if len(raw) > 8192:
         raise HostError("hosted publisher request invalid")
+    if mode == "hosted-scope-probe":
+        if (SCOPE_PROOF_AUTHORIZATION is None
+                or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                or env.get("GITHUB_ACTOR_ID") != "1915588"
+                or env.get("GITHUB_ACTOR") != "keith-minnig"
+                or env.get("GITHUB_TRIGGERING_ACTOR") != "keith-minnig"
+                or env.get("PUBLISH_LANE") != "repo-create-browser-vm"):
+            raise HostError("scope proof not authorized or host differs")
+        try:
+            document = json.loads(raw)
+        except (ValueError, TypeError):
+            raise HostError("scope proof request invalid") from None
+        if document != {"scope_probe": "repository_creation_only"}:
+            raise HostError("scope proof request invalid")
+        return None, None
     try:
         document = json.loads(raw)
         expected = ({"publication", "finalize"} if mode == "hosted-finalize"
@@ -329,11 +346,15 @@ def finalize(publisher, api, token, request, evidence, *, wait=time.sleep):
             "review_record_sha256": evidence.review_record_sha256}
 
 
-def run(env, publisher, request, evidence, *, api=None):
-    api = publisher.github_api if api is None else api
+def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
+    if scope_probe:
+        host_gate(env)
+        request_from_env(env, publisher)
+    else:
+        api = publisher.github_api if api is None else api
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
         raise HostError("broker credential unavailable")
-    if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and
+    if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and not scope_probe and
                                                not env.get("PUBLISH_SIGNER_KEY_REF")):
         raise HostError("credential reference unavailable")
     with tempfile.TemporaryDirectory(prefix="hosted-publisher-") as temporary:
@@ -345,6 +366,12 @@ def run(env, publisher, request, evidence, *, api=None):
         if _app_fingerprint(app_key) != APP_KEY_FINGERPRINT:
             raise HostError("App key fingerprint mismatch")
         jwt = _app_jwt(app_key)
+        if scope_probe:
+            from enforcement import creation_scope_probe
+            try:
+                return creation_scope_probe.prove(jwt)
+            except creation_scope_probe.ProbeError as error:
+                raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)
         if evidence is None:
             signer_key = scratch / "signer-key"
@@ -369,8 +396,11 @@ def main():
         publisher = pinned_publisher(workspace, env["PUBLISH_ENGINE_SHA"])
         request, evidence = request_from_env(env, publisher)
         if args.validate:
-            print(json.dumps({"repository": request.repository,
+            print(json.dumps({"repository": (HOST_REPOSITORY if request is None else request.repository),
                               "mode": env["PUBLISH_MODE"]}, sort_keys=True))
+        elif env["PUBLISH_MODE"] == "hosted-scope-probe":
+            print(json.dumps(run(env, publisher, request, evidence, scope_probe=True),
+                             sort_keys=True))
         else:
             print(json.dumps(run(env, publisher, request, evidence), sort_keys=True))
     except (HostError, ValueError, TypeError, KeyError,
