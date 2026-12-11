@@ -88,3 +88,16 @@ synthetic cases for missing or mismatched evidence, a moved ref or existing PR,
 and a lost create response both with and without an observable draft. Assert
 zero writes for failed preconditions and at most one create request across an
 ambiguous outcome.
+
+## Fixed CAK-424 browser-vm creator
+
+`browser_vm_create_gate` binds one reviewed, fixed comment source and first
+publisher attempt before key access. `browser_vm_create` pins the Automation
+App and organization installation, requires all-repository selection, mints
+only Repository creation write with optional Metadata read, and issues at most
+one explicit private `browser-vm` create request. It validates the response
+and a separate exact repository readback, then revokes the token. Unknown
+creation or revocation outcomes stop without retry. No signing, initial push,
+PR creation, or general repository-create parameter is in this mode. The
+host's fixed bridge and approval/cleanup procedure live in Secrets Lifecycle's
+`docs/pr-publisher-runner.md`.

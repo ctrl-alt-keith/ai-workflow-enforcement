@@ -13,16 +13,14 @@ import sys
 import tempfile
 import time
 
-from enforcement.creation_scope_gate import Authorization
+from enforcement.browser_vm_create_gate import Authorization as CreateAuthorization
 
 HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
-# This candidate becomes authority only after exact-head owner approval and
-# guarded merge. It expires even if the reviewed activation cannot run.
-SCOPE_PROOF_AUTHORIZATION = Authorization(
-    decision_id="CAK-424/browser-vm-scope-20261211",
-    source_workflow_sha256="5f9089dadaa8d42d241cf5666fe118c523ffc2fb6360f2e0b6bf58e8197089db",
-    not_before="2026-12-11T23:00:00Z",
-    expires_at="2026-12-12T23:00:00Z",
+# A candidate only: exact-head owner approval and guarded merges must precede
+# the single fixed comment. No calendar expiry substitutes for that decision.
+CREATE_AUTHORIZATION = CreateAuthorization(
+    decision_id="CAK-424/browser-vm-create-v1",
+    source_workflow_sha256="291c6a3f883effe419c6ceead84ff50b1f9b921a41690ab187cff19c6d75cdb1",
 )
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
@@ -142,32 +140,32 @@ def pinned_publisher(workspace, expected_sha):
 
 def request_from_env(env, publisher):
     mode = env.get("PUBLISH_MODE")
-    if mode not in ("hosted-publish", "hosted-finalize", "hosted-scope-probe"):
+    if mode not in ("hosted-publish", "hosted-finalize", "hosted-create-browser-vm"):
         raise HostError("hosted publisher mode invalid")
     raw = env.get("PUBLISH_REQUEST_JSON", "")
     if len(raw) > 8192:
         raise HostError("hosted publisher request invalid")
-    if mode == "hosted-scope-probe":
-        from enforcement import creation_scope_gate
-        if (not isinstance(SCOPE_PROOF_AUTHORIZATION, creation_scope_gate.Authorization)
+    if mode == "hosted-create-browser-vm":
+        from enforcement import browser_vm_create_gate
+        if (not isinstance(CREATE_AUTHORIZATION, browser_vm_create_gate.Authorization)
                 or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
                 or env.get("GITHUB_ACTOR_ID") != "41898282"
                 or env.get("GITHUB_ACTOR") != "github-actions[bot]"
                 or env.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]"
                 or env.get("PUBLISH_LANE") != "repo-create-browser-vm"):
-            raise HostError("scope proof not authorized or host differs")
+            raise HostError("browser-vm creation not authorized or host differs")
         try:
             document = json.loads(raw)
         except (ValueError, TypeError):
-            raise HostError("scope proof request invalid") from None
+            raise HostError("browser-vm create request invalid") from None
         if (not isinstance(document, dict)
-                or set(document) != {"scope_probe", "source_run_id", "source_comment_id"}
-                or document["scope_probe"] != "repository_creation_only"
+                or set(document) != {"create", "source_run_id", "source_comment_id"}
+                or document["create"] != "browser-vm"
                 or type(document["source_run_id"]) is not int
                 or type(document["source_comment_id"]) is not int
                 or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_run_id"]))
                 or not re.fullmatch(r"[1-9][0-9]{0,19}", str(document["source_comment_id"]))):
-            raise HostError("scope proof request invalid")
+            raise HostError("browser-vm create request invalid")
         return None, None
     try:
         document = json.loads(raw)
@@ -361,29 +359,27 @@ def finalize(publisher, api, token, request, evidence, *, wait=time.sleep):
             "review_record_sha256": evidence.review_record_sha256}
 
 
-def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
-    if scope_probe:
+def run(env, publisher, request, evidence, *, api=None, create_browser_vm=False):
+    if create_browser_vm:
         host_gate(env)
         request_from_env(env, publisher)
-        from enforcement import creation_scope_gate, creation_scope_probe
-        if (Path(creation_scope_probe.__file__).resolve() != (
-                Path(__file__).resolve().with_name("creation_scope_probe.py"))
-                or Path(creation_scope_gate.__file__).resolve() != (
-                    Path(__file__).resolve().with_name("creation_scope_gate.py"))):
-            raise HostError("pinned scope proof module mismatch")
+        from enforcement import browser_vm_create, browser_vm_create_gate
+        if (Path(browser_vm_create.__file__).resolve() != (
+                Path(__file__).resolve().with_name("browser_vm_create.py"))
+                or Path(browser_vm_create_gate.__file__).resolve() != (
+                    Path(__file__).resolve().with_name("browser_vm_create_gate.py"))):
+            raise HostError("pinned create module mismatch")
         try:
-            gate_receipt = creation_scope_gate.verify(env, SCOPE_PROOF_AUTHORIZATION)
-        except creation_scope_gate.GateError as error:
+            gate_receipt = browser_vm_create_gate.verify(env, CREATE_AUTHORIZATION)
+        except browser_vm_create_gate.GateError as error:
             raise HostError(str(error)) from None
     else:
         api = publisher.github_api if api is None else api
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
         raise HostError("broker credential unavailable")
-    if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and not scope_probe and
+    if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and not create_browser_vm and
                                                not env.get("PUBLISH_SIGNER_KEY_REF")):
         raise HostError("credential reference unavailable")
-    if scope_probe and not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
-        raise HostError("scope proof authorization absent or expired")
     with tempfile.TemporaryDirectory(prefix="hosted-publisher-") as temporary:
         scratch = Path(temporary)
         broker_env = {"PATH": env.get("PATH", ""), "HOME": str(scratch),
@@ -393,15 +389,10 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
         if _app_fingerprint(app_key) != APP_KEY_FINGERPRINT:
             raise HostError("App key fingerprint mismatch")
         jwt = _app_jwt(app_key)
-        if scope_probe:
+        if create_browser_vm:
             try:
-                if not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
-                    raise HostError("scope proof authorization absent or expired")
-                return {**gate_receipt, **creation_scope_probe.prove(
-                    jwt,
-                    allow_mint=lambda: creation_scope_gate.authorization_current(
-                        SCOPE_PROOF_AUTHORIZATION))}
-            except creation_scope_probe.ProbeError as error:
+                return {**gate_receipt, **browser_vm_create.create(jwt)}
+            except browser_vm_create.CreateError as error:
                 raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)
         if evidence is None:
@@ -429,8 +420,8 @@ def main():
         if args.validate:
             print(json.dumps({"repository": (HOST_REPOSITORY if request is None else request.repository),
                               "mode": env["PUBLISH_MODE"]}, sort_keys=True))
-        elif env["PUBLISH_MODE"] == "hosted-scope-probe":
-            print(json.dumps(run(env, publisher, request, evidence, scope_probe=True),
+        elif env["PUBLISH_MODE"] == "hosted-create-browser-vm":
+            print(json.dumps(run(env, publisher, request, evidence, create_browser_vm=True),
                              sort_keys=True))
         else:
             print(json.dumps(run(env, publisher, request, evidence), sort_keys=True))

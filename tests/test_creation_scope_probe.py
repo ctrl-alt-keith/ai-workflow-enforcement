@@ -199,82 +199,8 @@ class ScopeProofTests(TestCase):
                 proof.prove("synthetic-jwt", transport=transport)
         self.assertEqual([c[0] for c in fake.calls], ["GET", "GET", "POST", "DELETE"])
 
-    def test_hosted_mode_is_inert_and_existing_modes_unchanged(self):
-        env = {"PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
-               "PUBLISH_LANE": "repo-create-browser-vm",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
-               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
-        self.assertIsInstance(host.SCOPE_PROOF_AUTHORIZATION, gate.Authorization)
-        self.assertEqual(host.request_from_env(env, object()), (None, None))
-        for marker in (False, 0, "", "unqualified"):
-            with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", marker):
-                with self.assertRaisesRegex(host.HostError, "not authorized"):
-                    host.request_from_env(env, object())
-        authorization = gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
-                                           datetime.now(timezone.utc).isoformat(), expiry())
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", authorization):
-            self.assertEqual(host.request_from_env(env, object()), (None, None))
-            for change in ({"PUBLISH_LANE": "other"},
-                           {"PUBLISH_REQUEST_JSON": '{"scope_probe":"other"}'},
-                           {"GITHUB_ACTOR_ID": "9"},
-                           {"GITHUB_EVENT_NAME": "push"}):
-                with self.assertRaises(host.HostError):
-                    host.request_from_env(dict(env, **change), object())
 
-    def test_same_broker_path_and_no_signer_read(self):
-        sha = "a" * 40
-        env = {"PATH": "/usr/bin", "OP_SERVICE_ACCOUNT_TOKEN": "synthetic-broker",
-               "PUBLISH_APP_KEY_REF": "op://synthetic/app-key",
-               "PUBLISH_MODE": "hosted-scope-probe",
-               "PUBLISH_REQUEST_JSON": '{"scope_probe":"repository_creation_only","source_run_id":123,"source_comment_id":456}',
-               "PUBLISH_LANE": "repo-create-browser-vm",
-               "PUBLISH_HOST_SHA": sha, "PUBLISH_ENGINE_SHA": sha,
-               "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": host.HOST_REPOSITORY,
-               "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": sha,
-               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123",
-               "PUBLISH_SOURCE_RUN_ID": "123",
-               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
-               "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
-        with mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
-             mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
-                host.run(env, object(), None, None, scope_probe=True)
-            read.assert_not_called()
-        with mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
-             mock.patch.object(gate, "authorization_current", return_value=False), \
-             mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "authorization absent or expired"):
-                host.run(env, object(), None, None, scope_probe=True)
-            read.assert_not_called()
-        with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
-             mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
-             mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
-             mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
-                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
-                                                  datetime.now(timezone.utc).isoformat(),
-                                                  expiry())), \
-             mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
-             mock.patch.object(proof, "prove", return_value={"result": "narrow_token_minted_and_revoked"}):
-            self.assertEqual(host.run(env, object(), None, None, scope_probe=True)["result"],
-                             "narrow_token_minted_and_revoked")
-            self.assertEqual(read.call_count, 1)
-            self.assertEqual(read.call_args.args[0], env["PUBLISH_APP_KEY_REF"])
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
-                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
-                                                  datetime.now(timezone.utc).isoformat(),
-                                                  expiry())), \
-             mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
-             mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
-                host.run(env, object(), None, None, scope_probe=True)
-            read.assert_not_called()
-        with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION",
-                               gate.Authorization("CAK-424/synthetic-owner-approval", "a" * 64,
-                                                  datetime.now(timezone.utc).isoformat(),
-                                                  expiry())), \
-             mock.patch.object(gate, "__file__", "/tmp/unreviewed.py"), \
-             mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "module mismatch"):
-                host.run(env, object(), None, None, scope_probe=True)
-            read.assert_not_called()
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
