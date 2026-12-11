@@ -1,7 +1,6 @@
 """Pre-key, one-attempt gate for the hosted CAK-424 permission probe.
 
-The authorization constant is deliberately unbound in the shipped host. A
-separate reviewed activation must supply a short-lived exact approval record.
+The host's bounded Authorization candidate needs exact-head owner approval.
 GitHub run history is the attempt ledger only inside that approval window.
 """
 

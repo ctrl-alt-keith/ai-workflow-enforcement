@@ -73,6 +73,12 @@ class ScopeProofTests(TestCase):
         for method, path, _ in fake.calls:
             self.assertNotIn("/repos", path)
 
+    def test_expired_after_identity_reads_never_mints(self):
+        fake = FakeTransport()
+        with self.assertRaisesRegex(proof.ProbeError, "authorization absent or expired"):
+            proof.prove("synthetic-jwt", transport=fake, allow_mint=lambda: False)
+        self.assertEqual([call[0] for call in fake.calls], ["GET", "GET"])
+
     def test_invalid_scope_and_explicit_rejection_revoke_returned_token(self):
         for permissions in ({}, {"metadata": "read"},
                             {"repository_creation": "read"},

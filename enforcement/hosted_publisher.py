@@ -397,7 +397,10 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
             try:
                 if not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
                     raise HostError("scope proof authorization absent or expired")
-                return {**gate_receipt, **creation_scope_probe.prove(jwt)}
+                return {**gate_receipt, **creation_scope_probe.prove(
+                    jwt,
+                    allow_mint=lambda: creation_scope_gate.authorization_current(
+                        SCOPE_PROOF_AUTHORIZATION))}
             except creation_scope_probe.ProbeError as error:
                 raise HostError(str(error)) from None
         token = mint_target_token(api, jwt, request, TOKEN_PERMISSIONS)
