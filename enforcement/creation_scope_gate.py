@@ -198,6 +198,7 @@ def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
     current_created = _time(current.get("created_at"))
     if (current.get("id") != int(run_id)
             or current.get("event") != "workflow_dispatch"
+            or current.get("status") != "in_progress"
             or current.get("path", "").split("@", 1)[0] !=
                 f".github/workflows/{PUBLISHER_WORKFLOW}"
             or current.get("head_sha") != host_sha

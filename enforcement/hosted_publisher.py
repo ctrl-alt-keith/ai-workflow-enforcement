@@ -13,10 +13,17 @@ import sys
 import tempfile
 import time
 
+from enforcement.creation_scope_gate import Authorization
+
 HOST_REPOSITORY = "ctrl-alt-keith/secrets-lifecycle"
-# A separate owner-approved, reviewed revision must bind a short-lived
-# creation_scope_gate.Authorization before any proof.
-SCOPE_PROOF_AUTHORIZATION = None
+# This candidate becomes authority only after exact-head owner approval and
+# guarded merge. It expires even if the reviewed activation cannot run.
+SCOPE_PROOF_AUTHORIZATION = Authorization(
+    decision_id="CAK-424/browser-vm-scope-20261211",
+    source_workflow_sha256="5f9089dadaa8d42d241cf5666fe118c523ffc2fb6360f2e0b6bf58e8197089db",
+    not_before="2026-12-11T23:00:00Z",
+    expires_at="2026-12-12T23:00:00Z",
+)
 APP_CLIENT_ID = "Iv23li3PNJgEEd6o4WcN"
 APP_KEY_FINGERPRINT = "SHA256:cRVy5Uas99yEFYv/Wk3vBbLb2Uon52kgTwl4nNS6Ifw="
 TOKEN_PERMISSIONS = {"contents": "write", "pull_requests": "write",

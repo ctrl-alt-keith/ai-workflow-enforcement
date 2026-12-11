@@ -50,7 +50,7 @@ class GateTests(TestCase):
                          base64.b64encode(self.source_bytes).decode()}
         self.current = {
             "id": 456, "event": "workflow_dispatch", "head_sha": self.sha,
-            "head_branch": "main", "run_attempt": 1,
+            "head_branch": "main", "run_attempt": 1, "status": "in_progress",
             "display_title": gate.SCOPE_RUN_NAME + "123",
             "path": ".github/workflows/pr-publisher.yml@refs/heads/main",
             "created_at": (self.now - timedelta(seconds=30)).isoformat(),
@@ -157,6 +157,7 @@ class GateTests(TestCase):
         original = self.current
         for change in ({"display_title": gate.SCOPE_RUN_NAME + "999"},
                        {"actor": {"id": gate.OWNER_ID, "login": "keith-minnig"}},
+                       {"status": "completed", "conclusion": "cancelled"},
                        {"head_sha": "b" * 40},
                        {"created_at": (self.now - timedelta(minutes=3)).isoformat()}):
             with self.subTest(change=change):

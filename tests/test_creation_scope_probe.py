@@ -199,8 +199,8 @@ class ScopeProofTests(TestCase):
                "PUBLISH_LANE": "repo-create-browser-vm",
                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
                "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
-        with self.assertRaisesRegex(host.HostError, "not authorized"):
-            host.request_from_env(env, object())
+        self.assertIsInstance(host.SCOPE_PROOF_AUTHORIZATION, gate.Authorization)
+        self.assertEqual(host.request_from_env(env, object()), (None, None))
         for marker in (False, 0, "", "unqualified"):
             with mock.patch.object(host, "SCOPE_PROOF_AUTHORIZATION", marker):
                 with self.assertRaisesRegex(host.HostError, "not authorized"):
@@ -230,8 +230,9 @@ class ScopeProofTests(TestCase):
                "PUBLISH_SOURCE_RUN_ID": "123",
                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR_ID": "41898282",
                "GITHUB_ACTOR": "github-actions[bot]", "GITHUB_TRIGGERING_ACTOR": "github-actions[bot]"}
-        with mock.patch.object(host, "_broker_read") as read:
-            with self.assertRaisesRegex(host.HostError, "not authorized"):
+        with mock.patch.object(gate, "verify", side_effect=gate.GateError("synthetic gate stop")), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
                 host.run(env, object(), None, None, scope_probe=True)
             read.assert_not_called()
         with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
