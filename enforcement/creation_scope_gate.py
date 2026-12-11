@@ -100,6 +100,10 @@ def _authorization_valid(authorization, now):
     return (dt.timedelta(0) <= elapsed < lifetime <= dt.timedelta(hours=24))
 
 
+def authorization_current(authorization):
+    return _authorization_valid(authorization, dt.datetime.now(dt.timezone.utc))
+
+
 def _time(value):
     try:
         parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -110,9 +114,11 @@ def _time(value):
         raise GateError("workflow run time invalid") from None
 
 
-def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
+def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep,
+           clock=None):
     """Require one successful source and exactly one publisher attempt."""
-    now = dt.datetime.now(dt.timezone.utc) if now is None else now
+    clock = clock or (lambda: dt.datetime.now(dt.timezone.utc))
+    now = clock() if now is None else now
     if not _authorization_valid(authorization, now):
         raise GateError("scope proof authorization absent or expired")
     host_sha = env.get("GITHUB_SHA", "")
@@ -224,5 +230,7 @@ def verify(env, authorization, *, get=github_get, now=None, wait=time.sleep):
             or attempts[0].get("run_attempt") != 1
             or attempts[0].get("display_title") != current["display_title"]):
         raise GateError("scope proof already attempted or history differs")
+    if not _authorization_valid(authorization, clock()):
+        raise GateError("scope proof authorization absent or expired")
     return {"source_run_id": source_id, "source_comment_id": comment_id,
             "publisher_run_id": int(run_id), "approval": authorization.decision_id}

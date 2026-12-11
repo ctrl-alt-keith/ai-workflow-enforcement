@@ -90,6 +90,16 @@ class GateTests(TestCase):
         self.assertEqual(len(self.calls), 5)
         self.assertTrue(self.calls[-1].endswith("/pr-publisher.yml/runs?per_page=100"))
 
+    def test_expiry_during_inventory_stops_before_key(self):
+        near_expiry = gate.Authorization(
+            self.authorization.decision_id,
+            self.authorization.source_workflow_sha256,
+            (self.now - timedelta(minutes=5)).isoformat(),
+            (self.now + timedelta(seconds=1)).isoformat())
+        with self.assertRaisesRegex(gate.GateError, "authorization absent or expired"):
+            gate.verify(self.env, near_expiry, get=self.get, now=self.now,
+                        clock=lambda: self.now + timedelta(seconds=2))
+
     def test_missing_or_expired_approval_stops_without_read(self):
         for authorization in (None, "CAK-424/false", gate.Authorization(
                 self.authorization.decision_id, self.authorization.source_workflow_sha256,

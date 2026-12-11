@@ -382,6 +382,8 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
     if not env.get("PUBLISH_APP_KEY_REF") or (evidence is None and not scope_probe and
                                                not env.get("PUBLISH_SIGNER_KEY_REF")):
         raise HostError("credential reference unavailable")
+    if scope_probe and not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
+        raise HostError("scope proof authorization absent or expired")
     with tempfile.TemporaryDirectory(prefix="hosted-publisher-") as temporary:
         scratch = Path(temporary)
         broker_env = {"PATH": env.get("PATH", ""), "HOME": str(scratch),
@@ -393,6 +395,8 @@ def run(env, publisher, request, evidence, *, api=None, scope_probe=False):
         jwt = _app_jwt(app_key)
         if scope_probe:
             try:
+                if not creation_scope_gate.authorization_current(SCOPE_PROOF_AUTHORIZATION):
+                    raise HostError("scope proof authorization absent or expired")
                 return {**gate_receipt, **creation_scope_probe.prove(jwt)}
             except creation_scope_probe.ProbeError as error:
                 raise HostError(str(error)) from None

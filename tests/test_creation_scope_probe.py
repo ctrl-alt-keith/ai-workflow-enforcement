@@ -235,6 +235,12 @@ class ScopeProofTests(TestCase):
             with self.assertRaisesRegex(host.HostError, "synthetic gate stop"):
                 host.run(env, object(), None, None, scope_probe=True)
             read.assert_not_called()
+        with mock.patch.object(gate, "verify", return_value={"source_run_id": 123}), \
+             mock.patch.object(gate, "authorization_current", return_value=False), \
+             mock.patch.object(host, "_broker_read") as read:
+            with self.assertRaisesRegex(host.HostError, "authorization absent or expired"):
+                host.run(env, object(), None, None, scope_probe=True)
+            read.assert_not_called()
         with mock.patch.object(host, "_broker_read", return_value=b"synthetic-app-key") as read, \
              mock.patch.object(host, "_app_fingerprint", return_value=host.APP_KEY_FINGERPRINT), \
              mock.patch.object(host, "_app_jwt", return_value="synthetic-jwt"), \
