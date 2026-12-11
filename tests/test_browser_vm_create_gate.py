@@ -15,8 +15,12 @@ class GateTests(unittest.TestCase):
         self.sha = "a" * 40
         self.source_bytes = b"synthetic approved source"
         self.publisher_bytes = ("name: synthetic publisher\n  create_browser_vm:\n"
+                                + "      - name: Checkout reviewed Enforcement code\n"
                                 + "          ref: " + self.sha + "\n"
+                                + "      - name: Validate fixed create request before broker access\n"
                                 + "          PUBLISH_ENGINE_SHA: " + self.sha + "\n"
+                                + "      - name: Install 1Password CLI\n"
+                                + "      - name: Create and verify private browser-vm repository\n"
                                 + "          PUBLISH_ENGINE_SHA: " + self.sha + "\n").encode()
         self.publisher_contents = {"encoding": "base64", "content": base64.b64encode(
             self.publisher_bytes).decode()}
@@ -150,6 +154,15 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "engine pins differ"):
             gate.verify(dict(self.env, PUBLISH_ENGINE_SHA="b" * 40), self.approval,
                         get=self.get, now=self.now)
+        moved = self.publisher_bytes.replace(
+            b"      - name: Create and verify private browser-vm repository\n"
+            b"          PUBLISH_ENGINE_SHA: " + self.sha.encode(),
+            b"          PUBLISH_ENGINE_SHA: " + self.sha.encode() +
+            b"\n      - name: Create and verify private browser-vm repository")
+        self.publisher_contents = {"encoding": "base64", "content": base64.b64encode(
+            moved).decode()}
+        with self.assertRaises(gate.GateError):
+            self.verify()
 
 
 if __name__ == "__main__":

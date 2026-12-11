@@ -121,6 +121,22 @@ def _publisher_digest(contents, engine_sha):
     pins = re.findall(pattern, scope)
     if len(pins) != 3 or any(sha != engine_sha for _, sha in pins):
         raise GateError("publisher engine pins differ")
+    markers = ("      - name: Checkout reviewed Enforcement code\n",
+               "      - name: Validate fixed create request before broker access\n",
+               "      - name: Install 1Password CLI\n",
+               "      - name: Create and verify private browser-vm repository\n")
+    if any(scope.count(marker) != 1 for marker in markers) or re.search(r"(?m)^  [A-Za-z_][A-Za-z_0-9]*:$", scope):
+        raise GateError("publisher step shape differs")
+    checkout = scope.split(markers[0], 1)[1].split(markers[1], 1)[0]
+    validate = scope.split(markers[1], 1)[1].split(markers[2], 1)[0]
+    create = scope.split(markers[3], 1)[1]
+    if (len(re.findall(pattern, checkout)) != 1 or
+            re.findall(pattern, checkout)[0][0].strip() != "ref:" or
+            len(re.findall(pattern, validate)) != 1 or
+            re.findall(pattern, validate)[0][0].strip() != "PUBLISH_ENGINE_SHA:" or
+            len(re.findall(pattern, create)) != 1 or
+            re.findall(pattern, create)[0][0].strip() != "PUBLISH_ENGINE_SHA:"):
+        raise GateError("publisher engine pin placement differs")
     normalized = re.sub(pattern, lambda match: match.group(1) + "<REVIEWED_ENGINE_SHA>", scope)
     return hashlib.sha256((prefix + "\n  create_browser_vm:\n" + normalized).encode()).hexdigest()
 
