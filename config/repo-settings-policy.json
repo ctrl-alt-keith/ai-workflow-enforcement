@@ -29,6 +29,12 @@
         "make check"
       ]
     },
+    "ctrl-alt-keith/browser-vm": {
+      "visibility": "private",
+      "required_checks": [
+        "make check"
+      ]
+    },
     "ctrl-alt-keith/ai-workflow-incubator": {
       "visibility": "private",
       "auto_merge": "enabled",
