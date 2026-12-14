@@ -229,6 +229,19 @@ of the owned private export after the audit. Use the export only for verificatio
 
 Exact build replay requires the prior package versions, integrity inputs and
 fresh-runtime verification.
+The installer installs the official [Linode CLI](https://pypi.org/project/linode-cli/)
+in a venv under the managed tools directory using the managed Python 3.13.
+`linode-cli.in` pins the CLI; `linode-cli-requirements.txt` pins and hashes its
+dependencies for Linux x86_64. Update the lock from this directory:
+
+```sh
+UV_CACHE_DIR=/tmp/onboarding-uv-cache uv pip compile --system-certs --no-config --python python3.13 --generate-hashes --output-file linode-cli-requirements.txt linode-cli.in
+```
+
+Branch builds
+use the requirements file from the reviewed branch commit. Verify the managed
+entrypoint in a non-login task with `linode-cli --version` and
+`linode-cli --skip-config --help` before any credentialed use.
 AWS CLI v2 downloads from `awscli.amazonaws.com`; its archive signature must
 verify against the pinned AWS CLI Team key before extraction. A missing managed
 `aws` executable triggers a clean reinstall of its managed directory.

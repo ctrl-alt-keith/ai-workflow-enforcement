@@ -51,7 +51,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
     def test_managed_python_setup_requires_versioned_entrypoint_and_seeded_pip(self):
         installer = (ROOT / "install.sh").read_text()
         setup = installer.split("# Stage CPython", 1)[1].split("\n", 1)[1]
-        setup = setup.split("# Shared npm CLI inventory", 1)[0]
+        setup = setup.split("# Linode CLI: hash-locked", 1)[0]
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
             bin_dir = tools / "bin"
@@ -164,7 +164,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                         setting = "# BEGIN managed cloud tool PATH\n" + setting + "# END managed cloud tool PATH\n"
                     content = setting + content
                 config.write_text(content)
-                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform", "bin/python3.13",
+                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform", "bin/python3.13", "bin/linode-cli",
                              "go/bin/go", "node_modules/.bin/claude", "node_modules/.bin/markdownlint-cli2"):
                     target = tools / name
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +233,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                 'if [[ -n "$branch_inputs" ]]; then\n'
                 '  test "$(cat "$branch_inputs/op_runtime.py")" = fixture-router\n'
                 '  test "$(cat "$branch_inputs/cloud_task_start.py")" = fixture-launcher\n'
+                '  test "$(cat "$linode_requirements")" = fixture-requirements\n'
                 'fi\n'
                 'if [[ ${FIXTURE_FAIL:-} ]]; then exit 27; fi\n'
             ) + recheck + write_record
@@ -242,6 +243,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             git = binaries / "git"
             git.write_text('#!/bin/sh\nfor arg do last=$arg; done\ncase $last in\n'
                            '*:cloud-environments/openai/install.sh) cat "$FIXTURE_INSTALLER" ;;\n'
+                           '*:cloud-environments/openai/linode-cli-requirements.txt) printf %s fixture-requirements ;;\n'
                            '*:enforcement/op_runtime.py) printf %s fixture-router ;;\n'
                            '*:enforcement/cloud_task_start.py) printf %s fixture-launcher ;;\n'
                            '*) exit 10 ;;\nesac\n')

@@ -134,7 +134,9 @@ def verify_main_build(*, catalog: Path, workspace_root: Path, build_branch: str 
             branch_entry = _git(repo, "ls-tree", branch_commit, "--", path)
             if not main_entry or not main_entry.startswith(("100644 blob ", "100755 blob ")) or branch_entry != main_entry:
                 raise SetupSourceError(f"branch changes the main-tracking startup contract: {path}")
-        for path in ("cloud-environments/openai/install.sh", "enforcement/op_runtime.py"):
+        for path in ("cloud-environments/openai/install.sh",
+                     "cloud-environments/openai/linode-cli-requirements.txt",
+                     "enforcement/op_runtime.py"):
             if not _git(repo, "ls-tree", branch_commit, "--", path).startswith(("100644 blob ", "100755 blob ")):
                 raise SetupSourceError(f"branch build input is missing or not a regular file: {path}")
     elif reviewed_branch_tip is not None:

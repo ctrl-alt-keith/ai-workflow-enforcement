@@ -9,6 +9,7 @@ ENFORCEMENT=/workspace/ai-workflow-enforcement
 executor_path=$PATH
 branch_options=()
 branch_inputs=
+linode_requirements="$ENFORCEMENT/cloud-environments/openai/linode-cli-requirements.txt"
 if [[ $# -ne 0 ]]; then
   if [[ $# -ne 4 || $1 != --build-branch || $3 != --reviewed-branch-tip ]]; then
     echo "Use no arguments for main, or --build-branch NAME --reviewed-branch-tip COMMIT" >&2
@@ -40,10 +41,12 @@ if [[ ${#branch_options[@]} -ne 0 ]]; then
     exit 1
   fi
   branch_inputs=$(mktemp -d)
-  trap 'rm -f -- "$branch_inputs/op_runtime.py" "$branch_inputs/cloud_task_start.py"; rmdir -- "$branch_inputs"' EXIT
+  trap 'rm -f -- "$branch_inputs/op_runtime.py" "$branch_inputs/cloud_task_start.py" "$branch_inputs/linode-cli-requirements.txt"; rmdir -- "$branch_inputs"' EXIT
   for input in op_runtime.py cloud_task_start.py; do
     git --no-replace-objects -C "$ENFORCEMENT" show "$branch_commit:enforcement/$input" > "$branch_inputs/$input"
   done
+  git --no-replace-objects -C "$ENFORCEMENT" show "$branch_commit:cloud-environments/openai/linode-cli-requirements.txt" > "$branch_inputs/linode-cli-requirements.txt"
+  linode_requirements="$branch_inputs/linode-cli-requirements.txt"
 fi
 rm -f -- "$build_record"
 export PIP_CACHE_DIR=/tmp/onboarding-pip-cache
@@ -88,6 +91,25 @@ fi
   "$probe/venv/bin/python" -I -m pip --version
   "$probe/venv/bin/pip" --version
 )
+
+# Linode CLI: hash-locked PyPI packages in a venv using the managed Python.
+linode_venv="$TOOLS/linode-cli"
+"$managed_python" -I -m venv "$linode_venv"
+uv --system-certs --no-config pip sync --python "$linode_venv/bin/python" --require-hashes "$linode_requirements"
+linode_link="$TOOLS/bin/linode-cli"
+if [[ -L "$linode_link" ]]; then
+  if [[ $(readlink -- "$linode_link") != ../linode-cli/bin/linode-cli ]]; then
+    echo "Refusing to replace an unrelated linode-cli entrypoint" >&2
+    exit 1
+  fi
+elif [[ -e "$linode_link" ]]; then
+  echo "Refusing to replace an unrelated linode-cli entrypoint" >&2
+  exit 1
+else
+  ln -s ../linode-cli/bin/linode-cli "$linode_link"
+fi
+"$linode_link" --version
+"$linode_link" --skip-config --help >/dev/null
 
 # Shared npm CLI inventory: use package@version for pins or @latest for stable updates.
 # Keep tools outside repository manifests and lockfiles.
@@ -272,6 +294,7 @@ for name, target in {
     'op': '/workspace/.onboarding-tools/bin/op',
     'gh': '/workspace/.onboarding-tools/bin/gh',
     'claude': '/workspace/.onboarding-tools/node_modules/.bin/claude',
+    'linode-cli': '/workspace/.onboarding-tools/bin/linode-cli',
 }.items():
     link = directory / name
     if link.is_symlink() and str(link.readlink()) == target:
@@ -308,6 +331,7 @@ expected = {
     'kubectl': 'bin/kubectl', 'terraform': 'bin/terraform', 'go': 'go/bin/go',
     'claude': 'node_modules/.bin/claude', 'markdownlint-cli2': 'node_modules/.bin/markdownlint-cli2',
     'python3.13': 'bin/python3.13',
+    'linode-cli': 'bin/linode-cli',
 }
 for name, target in expected.items():
     resolved = shutil.which(name, path=value)
