@@ -94,8 +94,6 @@ fi
 
 # Linode CLI: hash-locked PyPI packages in a venv using the managed Python.
 linode_venv="$TOOLS/linode-cli"
-"$managed_python" -I -m venv "$linode_venv"
-uv --system-certs --no-config pip sync --python "$linode_venv/bin/python" --require-hashes "$linode_requirements"
 linode_link="$TOOLS/bin/linode-cli"
 if [[ -L "$linode_link" ]]; then
   if [[ $(readlink -- "$linode_link") != ../linode-cli/bin/linode-cli ]]; then
@@ -105,10 +103,21 @@ if [[ -L "$linode_link" ]]; then
 elif [[ -e "$linode_link" ]]; then
   echo "Refusing to replace an unrelated linode-cli entrypoint" >&2
   exit 1
+fi
+if [[ -L "$linode_venv" || ( -e "$linode_venv" && ! -f "$linode_venv/pyvenv.cfg" ) ]]; then
+  echo "Refusing to replace an unrelated linode-cli environment" >&2
+  exit 1
+fi
+if [[ -d "$linode_venv" ]]; then
+  "$managed_python" -I -m venv --upgrade "$linode_venv"
 else
+  "$managed_python" -I -m venv "$linode_venv"
+fi
+uv --system-certs --no-config pip sync --python "$linode_venv/bin/python" --default-index https://pypi.org/simple --require-hashes --no-build "$linode_requirements"
+if [[ ! -L "$linode_link" ]]; then
   ln -s ../linode-cli/bin/linode-cli "$linode_link"
 fi
-"$linode_link" --version
+"$linode_link" --skip-config --version
 "$linode_link" --skip-config --help >/dev/null
 
 # Shared npm CLI inventory: use package@version for pins or @latest for stable updates.

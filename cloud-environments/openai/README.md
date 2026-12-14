@@ -82,10 +82,10 @@ Retain these identities and checks:
 - Saved configuration ID and published version ID.
 - Installer source evidence for both repositories, including build commits
   and the unchanged catalog hash. Retain source review and saved readback separately.
-- Source hashes for `install.sh`, `workspace-AGENTS.md`, and
-  `configuration.json`. Separately record the saved installer hash, the
-  intended `start_skill` reference and matching readback, and the installed
-  workspace instructions hash.
+- Source hashes for `install.sh`, `linode-cli-requirements.txt`,
+  `workspace-AGENTS.md`, and `configuration.json`. Separately record the saved
+  installer hash, the intended `start_skill` reference and matching readback,
+  and the installed workspace instructions hash.
 - Editor repository and network readbacks, exact generated catalog pins,
   the `secrets-lifecycle` checkout commit and PAT, signing and review broker
   probe result, and resolved tool versions.
@@ -238,10 +238,10 @@ dependencies for Linux x86_64. Update the lock from this directory:
 UV_CACHE_DIR=/tmp/onboarding-uv-cache uv pip compile --system-certs --no-config --python python3.13 --generate-hashes --output-file linode-cli-requirements.txt linode-cli.in
 ```
 
-Branch builds
-use the requirements file from the reviewed branch commit. Verify the managed
-entrypoint in a non-login task with `linode-cli --version` and
-`linode-cli --skip-config --help` before any credentialed use.
+Branch builds use the requirements file from the reviewed branch commit.
+Verify the managed entrypoint in a non-login task with
+`linode-cli --skip-config --version` and `linode-cli --skip-config --help`
+before any credentialed use.
 AWS CLI v2 downloads from `awscli.amazonaws.com`; its archive signature must
 verify against the pinned AWS CLI Team key before extraction. A missing managed
 `aws` executable triggers a clean reinstall of its managed directory.
