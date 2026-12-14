@@ -82,10 +82,10 @@ Retain these identities and checks:
 - Saved configuration ID and published version ID.
 - Installer source evidence for both repositories, including build commits
   and the unchanged catalog hash. Retain source review and saved readback separately.
-- Source hashes for `install.sh`, `workspace-AGENTS.md`, and
-  `configuration.json`. Separately record the saved installer hash, the
-  intended `start_skill` reference and matching readback, and the installed
-  workspace instructions hash.
+- Source hashes for `install.sh`, `linode-cli-requirements.txt`,
+  `workspace-AGENTS.md`, and `configuration.json`. Separately record the saved
+  installer hash, the intended `start_skill` reference and matching readback,
+  and the installed workspace instructions hash.
 - Editor repository and network readbacks, exact generated catalog pins,
   the `secrets-lifecycle` checkout commit and PAT, signing and review broker
   probe result, and resolved tool versions.
@@ -128,7 +128,7 @@ Run the reviewed Enforcement `main` installer for a default build. The
 installer runs `enforcement.cloud_setup_source --selection-mode main` with the
 generated catalog and workspace root. It requires both clean checkouts to equal
 hosted `main`, verifies the restored baselines are ancestors, and compares source
-evidence again before changing managed CLI entrypoints. Repeat that read-only
+evidence again before changing the managed `op` entrypoints. Repeat that read-only
 check before publication and require the installer evidence to match. Treat
 the returned commit IDs as evidence. If hosted main advances or Setup replaces
 a build checkout, reacquire and review the build sources before continuing.
@@ -229,6 +229,19 @@ of the owned private export after the audit. Use the export only for verificatio
 
 Exact build replay requires the prior package versions, integrity inputs and
 fresh-runtime verification.
+The installer installs the official [Linode CLI](https://pypi.org/project/linode-cli/)
+in a venv under the managed tools directory using the managed Python 3.13.
+`linode-cli.in` pins the CLI; `linode-cli-requirements.txt` pins and hashes its
+dependencies for Linux x86_64. Update the lock from this directory:
+
+```sh
+UV_CACHE_DIR=/tmp/onboarding-uv-cache uv pip compile --system-certs --no-config --python python3.13 --generate-hashes --output-file linode-cli-requirements.txt linode-cli.in
+```
+
+Branch builds use the requirements file from the reviewed branch commit.
+Verify the managed entrypoint in a non-login task with
+`linode-cli --skip-config --version` and `linode-cli --skip-config --help`
+before any credentialed use.
 AWS CLI v2 downloads from `awscli.amazonaws.com`; its archive signature must
 verify against the pinned AWS CLI Team key before extraction. A missing managed
 `aws` executable triggers a clean reinstall of its managed directory.

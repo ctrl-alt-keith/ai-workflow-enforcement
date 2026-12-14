@@ -207,7 +207,8 @@ class CloudSetupSourceTests(unittest.TestCase):
         catalog = json.dumps(entries)
         self.catalog.write_text(catalog)
 
-        for name in (*source.BRANCH_STARTUP_FILES, "cloud-environments/openai/install.sh", "enforcement/op_runtime.py"):
+        for name in (*source.BRANCH_STARTUP_FILES, "cloud-environments/openai/install.sh",
+                     "cloud-environments/openai/linode-cli-requirements.txt", "enforcement/op_runtime.py"):
             path = self.seed / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("main fixture\n")

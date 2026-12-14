@@ -51,7 +51,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
     def test_managed_python_setup_requires_versioned_entrypoint_and_seeded_pip(self):
         installer = (ROOT / "install.sh").read_text()
         setup = installer.split("# Stage CPython", 1)[1].split("\n", 1)[1]
-        setup = setup.split("# Shared npm CLI inventory", 1)[0]
+        setup = setup.split("# Linode CLI: hash-locked", 1)[0]
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
             bin_dir = tools / "bin"
@@ -129,6 +129,75 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             self.assertIn("did not install the managed python3.13 entrypoint", conflict.stderr)
             self.assertEqual(alias.readlink(), Path(sys.executable))
 
+    def test_linode_cli_setup_recovers_from_failed_sync_and_refuses_collisions(self):
+        installer = (ROOT / "install.sh").read_text()
+        block = "# Linode CLI: hash-locked" + installer.split(
+            "# Linode CLI: hash-locked", 1)[1].split("# Shared npm CLI inventory", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "tools"
+            (tools / "bin").mkdir(parents=True)
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            calls = root / "calls"
+            managed = fake_bin / "managed-python"
+            managed.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib, sys\n"
+                "with open(os.environ['FAKE_CALLS'], 'a') as log: log.write('python ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "venv = pathlib.Path(sys.argv[-1])\n"
+                "(venv / 'bin').mkdir(parents=True, exist_ok=True)\n"
+                "(venv / 'pyvenv.cfg').write_text('home = fixture\\n')\n"
+                "cli = venv / 'bin/linode-cli'\n"
+                "cli.write_text('#!/bin/sh\\ncase \"$*\" in\\n  \"--skip-config --version\") exit 0 ;;\\n  \"--skip-config --help\") exit 0 ;;\\n  *) exit 8 ;;\\nesac\\n')\n"
+                "cli.chmod(0o755)\n"
+            )
+            uv = fake_bin / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "with open(os.environ['FAKE_CALLS'], 'a') as log: log.write('uv ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                "sys.exit(23 if os.environ.get('FAKE_SYNC_FAIL') else 0)\n"
+            )
+            managed.chmod(0o755)
+            uv.chmod(0o755)
+            env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "TOOLS": str(tools),
+                   "managed_python": str(managed), "linode_requirements": str(root / "lock.txt"),
+                   "FAKE_CALLS": str(calls)}
+            (root / "lock.txt").write_text("fixture\n")
+
+            def run(**overrides):
+                return subprocess.run(["bash", "--noprofile", "--norc", "-c",
+                                       "set -euo pipefail\n" + block],
+                                      env={**env, **overrides}, capture_output=True, text=True)
+
+            link = tools / "bin/linode-cli"
+            link.symlink_to("/bin/false")
+            self.assertIn("unrelated linode-cli entrypoint", run().stderr)
+            self.assertFalse(calls.exists(), "collision must stop before venv mutation")
+            link.unlink()
+            venv = tools / "linode-cli"
+            venv.mkdir()
+            self.assertIn("unrelated linode-cli environment", run().stderr)
+            self.assertFalse(calls.exists(), "unrelated venv must not be replaced")
+            venv.rmdir()
+
+            self.assertEqual(run(FAKE_SYNC_FAIL="1").returncode, 23)
+            self.assertFalse(link.exists(), "failed sync must not expose an entrypoint")
+            for _ in range(2):
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(link.readlink(), Path("../linode-cli/bin/linode-cli"))
+            lines = calls.read_text().splitlines()
+            python_calls = [line for line in lines if line.startswith("python ")]
+            self.assertEqual(len(python_calls), 3)
+            self.assertIn("-m venv --upgrade", python_calls[-1])
+            uv_calls = [line for line in lines if line.startswith("uv ")]
+            self.assertEqual(len(uv_calls), 3)
+            self.assertTrue(all("--require-hashes" in line and "--no-build" in line
+                                and "--default-index https://pypi.org/simple" in line
+                                for line in uv_calls))
+
     def test_executor_path_write_or_verified_read_only_reuse(self):
         installer = (ROOT / "install.sh").read_text()
         setup = installer.split("<<'TASK_PATH_SETUP'\n", 1)[1].split("\nTASK_PATH_SETUP", 1)[0]
@@ -164,7 +233,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                         setting = "# BEGIN managed cloud tool PATH\n" + setting + "# END managed cloud tool PATH\n"
                     content = setting + content
                 config.write_text(content)
-                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform", "bin/python3.13",
+                for name in ("op-runtime.py", "bin/gh", "bin/aws", "bin/kubectl", "bin/terraform", "bin/python3.13", "bin/linode-cli",
                              "go/bin/go", "node_modules/.bin/claude", "node_modules/.bin/markdownlint-cli2"):
                     target = tools / name
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +302,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
                 'if [[ -n "$branch_inputs" ]]; then\n'
                 '  test "$(cat "$branch_inputs/op_runtime.py")" = fixture-router\n'
                 '  test "$(cat "$branch_inputs/cloud_task_start.py")" = fixture-launcher\n'
+                '  test "$(cat "$linode_requirements")" = fixture-requirements\n'
                 'fi\n'
                 'if [[ ${FIXTURE_FAIL:-} ]]; then exit 27; fi\n'
             ) + recheck + write_record
@@ -242,6 +312,7 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             git = binaries / "git"
             git.write_text('#!/bin/sh\nfor arg do last=$arg; done\ncase $last in\n'
                            '*:cloud-environments/openai/install.sh) cat "$FIXTURE_INSTALLER" ;;\n'
+                           '*:cloud-environments/openai/linode-cli-requirements.txt) printf %s fixture-requirements ;;\n'
                            '*:enforcement/op_runtime.py) printf %s fixture-router ;;\n'
                            '*:enforcement/cloud_task_start.py) printf %s fixture-launcher ;;\n'
                            '*) exit 10 ;;\nesac\n')
