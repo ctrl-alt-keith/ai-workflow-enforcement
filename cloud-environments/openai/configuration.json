@@ -22,7 +22,8 @@
       "github.com",
       "keyserver.ubuntu.com",
       "openai.com",
-      "packages.gitlab.com"
+      "packages.gitlab.com",
+      "persistent.oaistatic.com"
     ]
   }
 }
