@@ -128,7 +128,7 @@ Run the reviewed Enforcement `main` installer for a default build. The
 installer runs `enforcement.cloud_setup_source --selection-mode main` with the
 generated catalog and workspace root. It requires both clean checkouts to equal
 hosted `main`, verifies the restored baselines are ancestors, and compares source
-evidence again before changing managed CLI entrypoints. Repeat that read-only
+evidence again before changing the managed `op` entrypoints. Repeat that read-only
 check before publication and require the installer evidence to match. Treat
 the returned commit IDs as evidence. If hosted main advances or Setup replaces
 a build checkout, reacquire and review the build sources before continuing.
