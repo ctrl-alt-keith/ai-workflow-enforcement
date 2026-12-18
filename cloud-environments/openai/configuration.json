@@ -19,11 +19,13 @@
       "awscli.amazonaws.com",
       "cak.grafana.net",
       "claude.ai",
+      "dns.google",
       "github.com",
       "keyserver.ubuntu.com",
       "openai.com",
       "packages.gitlab.com",
-      "persistent.oaistatic.com"
+      "persistent.oaistatic.com",
+      "porkbun.com"
     ]
   }
 }
