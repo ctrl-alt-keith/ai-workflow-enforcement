@@ -64,19 +64,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Generate repository-scoped read identity
-        id: read_auth
-        if: steps.setup_python.outcome == 'success'
-        continue-on-error: true
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ vars.WORKFLOW_DRIFT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.WORKFLOW_DRIFT_APP_PRIVATE_KEY }}
-          owner: ctrl-alt-keith
-          repositories: ${{ inputs.repository }}
-          permission-metadata: read
-          permission-contents: read
-
       - name: Generate repository-scoped delivery identity
         id: write_auth
         if: steps.setup_python.outcome == 'success' && inputs.mode == 'propose' && inputs.target_ref == ''
@@ -98,7 +85,7 @@ jobs:
         working-directory: ${{ github.workspace }}/stewardship-engine
         shell: bash
         env:
-          STEWARDSHIP_READ_TOKEN: ${{ steps.read_auth.outputs.token }}
+          STEWARDSHIP_READ_TOKEN: ${{ github.token }}
           STEWARDSHIP_WRITE_TOKEN: ${{ steps.write_auth.outputs.token }}
           TARGET_REF: ${{ inputs.target_ref }}
         run: |

@@ -162,8 +162,8 @@ class StewardshipEngine:
                 receipt.eligibility = asdict(
                     EligibilityResult(
                         decision="blocked",
-                        reason="The required read-only GitHub App identity was unavailable.",
-                        controlling_source="runtime GitHub App token generation",
+                        reason="The required read identity was unavailable.",
+                        controlling_source="runtime read-token delivery",
                         evidence=(f"explicit_target={repository}",),
                     )
                 )
@@ -256,11 +256,11 @@ class StewardshipEngine:
             receipt.eligibility = asdict(
                 EligibilityResult(
                     decision="eligible",
-                    reason="Explicit target, App access, active status, instructions, policy, and validation were verified.",
+                    reason="Explicit target, read access, active status, instructions, policy, and validation were verified.",
                     controlling_source=policy.policy_path,
                     evidence=(
                         f"explicit_target={repository}",
-                        "github_app_access=available",
+                        "github_read_access=available",
                         "archived=false",
                         "instructions=AGENTS.md",
                         f"policy={policy.policy_path}",

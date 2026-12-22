@@ -43,7 +43,7 @@ GitHub operations.
 The shared pipeline is:
 
 1. require an explicitly selected allowlisted repository;
-2. verify the read-only GitHub App token and current repository metadata;
+2. verify the supplied read identity and current repository metadata;
 3. select the default branch for blank `target_ref`, or the supplied dry-run
    ref, and resolve it to an exact commit SHA;
 4. hydrate a new clean checkout at that SHA;
@@ -157,23 +157,23 @@ repository-native validation. Human merge remains the acceptance boundary.
 
 Read and delivery identities are distinct:
 
-- Read and hydration reuse the existing dedicated read-only workflow-drift App
-  with `Metadata: read` and `Contents: read`.
+- Read and hydration use the caller repository’s `GITHUB_TOKEN` with the
+  existing `contents: read` permission for the sole allowed public repository.
 - Propose delivery uses a separate stewardship App. Install it
   only on `ctrl-alt-keith/ai-workflow-enforcement` and grant exactly
   `Metadata: read`, `Contents: write`, and `Pull requests: write`.
-
-Configure these existing read-App values:
-
-- repository variable `WORKFLOW_DRIFT_APP_CLIENT_ID`;
-- repository secret `WORKFLOW_DRIFT_APP_PRIVATE_KEY`.
 
 Configure these separate delivery-App values:
 
 - repository variable `STEWARDSHIP_WRITE_APP_CLIENT_ID`;
 - repository secret `STEWARDSHIP_WRITE_APP_PRIVATE_KEY`.
 
-The workflow requests a token scoped to the explicitly selected repository.
+The delivery workflow requests a token scoped to the explicitly selected repository.
+The read token remains scoped to the caller repository; extending the allowlist
+requires a separate identity design. Public pull-request listing does not need
+additional permissions under the [GitHub REST contract](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests).
+Qualify the hosted path before retiring shared read-key custody; failure does
+not authorize adding permissions or restoring a broad key.
 Dry-run does not generate the delivery token. A propose dispatch with a
 nonblank `target_ref` also does not generate one and is rejected by the engine
 before target hydration. Tokens are exposed only to the engine process, removed
