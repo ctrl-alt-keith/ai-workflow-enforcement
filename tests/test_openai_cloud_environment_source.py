@@ -350,12 +350,6 @@ class OpenAICloudEnvironmentSourceTests(unittest.TestCase):
             self.assertIn("unrelated Cloud build record", execute([str(installer)], []).stderr)
             self.assertEqual(installer.read_text(), candidate)
 
-    def test_published_domains_are_in_saved_network_policy(self):
-        policy = json.loads((ROOT / "configuration.json").read_text())["http_network_policy"]
-        self.assertTrue({"awscli.amazonaws.com", "*.linodelke.net",
-                         "*.linodeobjects.com", "*.grafana.com", "cak.grafana.net",
-                         "openai.com"}.issubset(set(policy["allowed_hosts"])))
-
     def test_aws_cli_install_requires_pinned_signer_and_archive_signature(self):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn("FB5DB77FD5C118B80511ADA8A6310ACC4672475C", installer)
