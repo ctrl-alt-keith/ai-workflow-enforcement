@@ -10,15 +10,18 @@ configuration. Missing, partial or failed collection is not clean.
 
 Use the top-level caller path `.github/workflows/workflow-drift-audit.yml` on main,
 manual `workflow_dispatch` only, with no arbitrary workflow inputs. Pass the
-reviewed `engine_sha`, existing `app_client_id`, and accepted numeric
-`caller_repository_id` / `caller_owner_id` as literal private configuration.
+reviewed `engine_sha` and accepted numeric `caller_repository_id` /
+`caller_owner_id` as literal private configuration. Supply `app_client_id` through
+a repository-scoped nonsecret variable whose exact value is read back against
+the existing App identity during setup.
 Grant only `contents: read` and `id-token: write`; pass no secrets or PEM. The
 reusable workflow rejects retries, other events, other caller paths/branches,
 identity mismatches and public/internal/unverifiable callers before App auth.
 
-Call the reusable workflow at a reviewed full SHA, preferably the same SHA as
-the engine. Both pins must be reachable from approved Enforcement main. Review
-compatibility if they differ. The private caller should also compare its own
+Call the reusable workflow at a reviewed full SHA identical to `engine_sha`.
+Both pins must be reachable from approved Enforcement main. `job_workflow_ref`
+pins workflow YAML only; engine equality is a caller-review invariant, not a
+provider guarantee. Verify both pins after every update. The private caller should also compare its own
 accepted repository/owner IDs, main and manual event before entering the reusable
 job. Caller-supplied IDs are consistency checks, not an independent authorization
 grant: a caller can edit its own inputs. The App's provider-enforced policy below
@@ -52,7 +55,9 @@ GitHub matches the top-level caller even when it invokes a reusable workflow;
 `job_workflow_ref` is an additional supported restriction, not a substitute.
 Inspect the complete existing App policy set: matching any policy is sufficient,
 so another broad policy could defeat this confinement. Do not create or silently
-delete policies here. No public caller, wildcard or schedule is admitted. If the
+delete policies here. No public caller, wildcard or schedule is admitted. Consider the supported
+`runner_environment: github-hosted` claim as additional hardening; if unavailable,
+record that limitation without a new blocking gate. If the
 provider cannot express an expected claim, stop for a concrete disposition before
 trust setup; do not silently weaken it. The private policy/readback must not be
 published in this repository.
@@ -62,7 +67,8 @@ the policy cannot force the narrower token request. App grant scope, caller
 writers, trusted code and reviewed dependency pins therefore remain material.
 Do not execute audited target code. Compromised owner/provider and later visibility
 changes remain risks; no independent second human or per-run approval is required.
-Federation policies also constrain App ownership/public-visibility changes.
+The official policy-creation guide also documents restrictions on App ownership
+transfer and public-visibility changes while federation policies exist.
 
 Qualification is one separately approved private manual run, not a schedule.
 Check actual caller/job identities, successful auth, inventory/hydration/report,
@@ -71,6 +77,13 @@ credential cannot independently prove whole-org enumeration; retain the separate
 All-repositories selection evidence and label unavailable selection evidence.
 Local fixtures prove guard and output-routing contracts, not live policy rejection
 or runtime isolation. No live negative-caller test is implied.
+
+All steps in this job have the OIDC request capability, including reviewed
+setup, dependency and canonical-test code. Step-local token environment variables
+do not isolate that capability. This bounded implementation accepts that risk for
+the exact reviewed pins rather than adding a second job. Revisit if untrusted code
+would enter the job. Record caller workflow/ref/SHA separately from engine identity;
+the recorded declared reusable ref is expected configuration, not decoded claims.
 
 The upstream action retries some network/5xx failures and warns if post-job
 revocation fails. A green job or pre-post summary is not cleanup proof. Inspect
@@ -95,10 +108,16 @@ This patch removes the public collector source but does not disable a live
 workflow, remove a binding, create a private host or activate any collection.
 Separately pause public collection, reconcile in-flight runs, establish a credible
 replacement capability, then remove the exact public App-key binding and verify
-repository/inherited/environment absence. Old workflow revisions must no longer
+repository/inherited/environment absence. Binding removal need not wait for this
+source change to merge once those prerequisites and owner authority hold. Old workflow revisions must no longer
 obtain the broad key. Public stewardship's caller-scoped reader is independent.
 Binding deletion and token expiry do not prove that no external key copy exists.
-Retire an identifiable obsolete App key separately, with a recovery route.
+Make retirement of the identifiable obsolete App key a named post-qualification
+completion step under separate owner authority. GitHub documents that deleting the
+last key requires a replacement: if necessary, retain one fresh key in approved
+owner-only custody, never provisioned to Actions. This is provider key retirement,
+not automatic PEM fallback. Do not infer that a key was compromised merely because
+it was delivered to a public repository workflow.
 
 After confinement, use the approved private creator and exact signed empty-repo
 baseline, including separately authorized first push. An empty repository cannot

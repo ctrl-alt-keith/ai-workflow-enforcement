@@ -110,6 +110,29 @@ class PrivateCustodyTests(unittest.TestCase):
         for public_sink in ['gh issue', 'gh pr comment', 'gh api --method', 'repository_dispatch']:
             self.assertNotIn(public_sink, WORKFLOW)
 
+    def test_private_metadata_separates_caller_and_engine_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            env = {'PATH': os.environ['PATH'], 'RUNNER_TEMP': d,
+                   'GITHUB_ENV': str(root / 'env'),
+                   'GITHUB_REPOSITORY': 'ctrl-alt-keith/fake-host',
+                   'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '1',
+                   'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_SHA': 'b' * 40,
+                   'GITHUB_WORKFLOW_REF': 'ctrl-alt-keith/fake-host/.github/workflows/workflow-drift-audit.yml@refs/heads/main',
+                   'GITHUB_WORKFLOW_SHA': 'b' * 40, 'ENGINE_SHA': 'a' * 40,
+                   'HOSTED_RUNNER_NAME': 'synthetic', 'HOSTED_RUNNER_OS': 'Linux',
+                   'HOSTED_RUNNER_ARCH': 'X64', 'SCAN_COMMAND': 'make workflow-drift-audit',
+                   'CANONICAL_COMMAND': 'make check'}
+            result = subprocess.run(['bash', '--noprofile', '--norc', '-c', script('initialize')],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            data = (root / 'workflow-drift-audit-evidence/run-metadata.txt').read_text()
+            self.assertIn('caller_sha=' + 'b' * 40, data)
+            self.assertIn('engine_sha=' + 'a' * 40, data)
+            self.assertIn('caller_workflow_ref=' + env['GITHUB_WORKFLOW_REF'], data)
+            self.assertIn('declared_reusable_workflow_ref=', data)
+            self.assertNotIn('requested_sha=', data)
+
     def test_unexpected_app_cannot_begin_inventory(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
