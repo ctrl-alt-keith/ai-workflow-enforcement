@@ -15,7 +15,7 @@ from enforcement.review_packet import render_review_packet
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = (ROOT / ".github/workflows/workflow-drift-audit.yml").read_text(encoding="utf-8")
+WORKFLOW = (ROOT / ".github/workflows/private-workflow-drift-audit.yml").read_text(encoding="utf-8")
 
 
 def workflow_run(step_id: str) -> str:

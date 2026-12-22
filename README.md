@@ -62,12 +62,16 @@ source.
 
 ## Hosted Workflows
 
-The weekly workflow-drift audit and its manual dispatch use:
+The private-hosted reusable workflow drift audit uses:
 
 ```sh
 make workflow-drift-setup
 make workflow-drift-audit
 ```
+
+A private caller owns cadence, credentials, logs and artifacts; this public
+repository does not run organization drift collection. See
+[private audit custody](docs/private-drift-custody.md).
 
 The audit hydrates its visible active organization inventory, runs the advisory
 scanner and canonical validation, verifies repository cleanliness, and retains

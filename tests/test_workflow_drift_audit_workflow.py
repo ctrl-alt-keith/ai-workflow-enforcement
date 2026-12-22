@@ -7,7 +7,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW_PATH = ROOT / ".github" / "workflows" / "workflow-drift-audit.yml"
+WORKFLOW_PATH = ROOT / ".github" / "workflows" / "private-workflow-drift-audit.yml"
 CONFIG_PATH = ROOT / "config" / "workflow-drift-audit.json"
 POLICY_PATH = ROOT / "policy" / "github-apps" / "workflow-drift" / "permissions-policy.json"
 
@@ -20,8 +20,8 @@ class WorkflowDriftAuditWorkflowTests(unittest.TestCase):
         cls.policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
 
     def test_schedule_dispatch_permissions_and_runtime_contract(self) -> None:
-        self.assertRegex(self.workflow, r"cron:\s*['\"]40 17 \* \* 1['\"]")
-        self.assertRegex(self.workflow, r"(?m)^\s*workflow_dispatch\s*:")
+        self.assertNotRegex(self.workflow, r"(?m)^\s*schedule\s*:")
+        self.assertRegex(self.workflow, r"(?m)^\s*workflow_call\s*:")
         self.assertRegex(self.workflow, r"contents:\s*read")
         self.assertRegex(self.workflow, r"cancel-in-progress:\s*false")
         self.assertRegex(self.workflow, r"timeout-minutes:\s*30")
@@ -29,9 +29,9 @@ class WorkflowDriftAuditWorkflowTests(unittest.TestCase):
         self.assertIn("make workflow-drift-setup", self.workflow)
 
     def test_exact_checkout_and_read_only_contract(self) -> None:
-        self.assertRegex(self.workflow, r"ref:\s*\$\{\{ github\.sha \}\}")
+        self.assertRegex(self.workflow, r"ref:\s*\$\{\{ inputs\.engine_sha \}\}")
         self.assertRegex(self.workflow, r"persist-credentials:\s*false")
-        self.assertIn('test "$tested_sha" = "$GITHUB_SHA"', self.workflow)
+        self.assertIn('test "$tested_sha" = "$ENGINE_SHA"', self.workflow)
         self.assertIn("git diff --exit-code", self.workflow)
         self.assertIn("git diff --cached --exit-code", self.workflow)
         self.assertIn("git status --porcelain=v1 --untracked-files=all", self.workflow)
@@ -44,15 +44,16 @@ class WorkflowDriftAuditWorkflowTests(unittest.TestCase):
             self.assertNotIn(workstation_path, self.workflow)
 
     def test_github_app_authentication_is_least_privilege_and_step_local(self) -> None:
-        self.assertIn("actions/create-github-app-token@v3", self.workflow)
-        self.assertRegex(self.workflow, r"client-id:\s*\$\{\{ vars\.WORKFLOW_DRIFT_APP_CLIENT_ID \}\}")
-        self.assertRegex(self.workflow, r"private-key:\s*\$\{\{ secrets\.WORKFLOW_DRIFT_APP_PRIVATE_KEY \}\}")
+        self.assertRegex(self.workflow, r"actions/create-github-app-token@[0-9a-f]{40}")
+        self.assertRegex(self.workflow, r"client-id:\s*\$\{\{ inputs\.app_client_id \}\}")
+        self.assertNotIn("private-key:", self.workflow)
+        self.assertIn("id-token: write", self.workflow)
         self.assertRegex(self.workflow, r"owner:\s*ctrl-alt-keith")
         self.assertRegex(self.workflow, r"permission-metadata:\s*read")
         self.assertRegex(self.workflow, r"permission-contents:\s*read")
         self.assertRegex(
             self.workflow,
-            r"APP_CLIENT_ID:\s*\$\{\{ vars\.WORKFLOW_DRIFT_APP_CLIENT_ID \}\}",
+            r"APP_CLIENT_ID:\s*\$\{\{ inputs\.app_client_id \}\}",
         )
         self.assertEqual(
             3,
@@ -65,20 +66,12 @@ class WorkflowDriftAuditWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("WORKFLOW_DRIFT_READ_TOKEN", self.workflow)
 
-    def test_private_key_uses_the_reviewed_managed_secret_delivery_contract(self) -> None:
-        actions_configuration = self.policy["actions_configuration"]
-        secret_name = actions_configuration["private_key_secret"]
-        self.assertEqual(
-            "github_actions_repository_secret_direct_action_input",
-            actions_configuration["private_key_delivery"],
-        )
-        self.assertEqual("forbidden", actions_configuration["plaintext_fallback"])
-        self.assertEqual("not_required_by_this_runtime", actions_configuration["webhook_secret"])
-        self.assertRegex(self.workflow, rf"private-key:\s*\$\{{\{{ secrets\.{secret_name} \}}\}}")
-        self.assertNotRegex(self.workflow, rf"(?m)^\s*{secret_name}\s*:\s*\$\{{\{{ secrets\.{secret_name} \}}\}}")
-        self.assertNotIn("base64 -d", self.workflow)
-        self.assertNotIn("openssl", self.workflow)
-        self.assertNotIn("private-key=", self.workflow)
+    def test_oidc_has_no_pem_or_credential_fallback(self) -> None:
+        self.assertIn("actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0", self.workflow)
+        for forbidden in ("private-key:", "secrets.", "secrets: inherit", "skip-token-revoke:",
+                          "base64 -d", "openssl", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+            self.assertNotIn(forbidden, self.workflow)
+        self.assertNotIn("schedule:", self.workflow)
 
     def test_scanner_canonical_validation_and_evidence_contract(self) -> None:
         self.assertIn('gh api --paginate --slurp "/installation/repositories?per_page=100"', self.workflow)
@@ -93,7 +86,7 @@ class WorkflowDriftAuditWorkflowTests(unittest.TestCase):
         self.assertIn('git -C "$SCAN_WORKSPACE/$name" status --porcelain=v1', self.workflow)
         self.assertIn("make workflow-drift-audit", self.workflow)
         self.assertIn("make check", self.workflow)
-        self.assertIn("actions/upload-artifact@v7", self.workflow)
+        self.assertRegex(self.workflow, r"actions/upload-artifact@[0-9a-f]{40}")
         self.assertRegex(
             self.workflow,
             r"ARTIFACT_DIGEST:\s*\$\{\{ steps\.upload\.outputs\.artifact-digest \}\}",
