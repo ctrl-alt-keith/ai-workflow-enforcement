@@ -26,7 +26,8 @@
       "openai.com",
       "packages.gitlab.com",
       "persistent.oaistatic.com",
-      "porkbun.com"
+      "porkbun.com",
+      "sdmntprcentralus.oaiusercontent.com"
     ]
   }
 }
