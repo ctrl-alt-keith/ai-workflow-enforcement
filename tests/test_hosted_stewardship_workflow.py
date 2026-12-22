@@ -47,14 +47,13 @@ class HostedStewardshipWorkflowTests(unittest.TestCase):
 
     def test_read_and_write_identities_are_distinct_and_narrow(self) -> None:
         self.assertRegex(self.workflow, r"contents:\s*read")
-        self.assertIn("WORKFLOW_DRIFT_APP_CLIENT_ID", self.workflow)
-        self.assertIn("WORKFLOW_DRIFT_APP_PRIVATE_KEY", self.workflow)
+        self.assertNotIn("WORKFLOW_DRIFT_APP_CLIENT_ID", self.workflow)
+        self.assertNotIn("WORKFLOW_DRIFT_APP_PRIVATE_KEY", self.workflow)
         self.assertIn("STEWARDSHIP_WRITE_APP_CLIENT_ID", self.workflow)
         self.assertIn("STEWARDSHIP_WRITE_APP_PRIVATE_KEY", self.workflow)
         self.assertIn("inputs.mode == 'propose'", self.workflow)
         self.assertIn("inputs.target_ref == ''", self.workflow)
-        self.assertEqual(2, self.workflow.count("repositories: ${{ inputs.repository }}"))
-        self.assertRegex(self.workflow, r"permission-contents:\s*read")
+        self.assertEqual(1, self.workflow.count("repositories: ${{ inputs.repository }}"))
         self.assertRegex(self.workflow, r"permission-contents:\s*write")
         self.assertRegex(self.workflow, r"permission-pull-requests:\s*write")
         self.assertNotIn("permission-administration", self.workflow)
@@ -66,7 +65,7 @@ class HostedStewardshipWorkflowTests(unittest.TestCase):
         self.assertIn('--target-ref "${TARGET_REF}"', self.workflow)
         self.assertRegex(
             self.workflow,
-            r"STEWARDSHIP_READ_TOKEN:\s*\$\{\{ steps\.read_auth\.outputs\.token \}\}",
+            r"STEWARDSHIP_READ_TOKEN:\s*\$\{\{ github\.token \}\}",
         )
         self.assertRegex(
             self.workflow,
