@@ -1,20 +1,34 @@
-name: Workflow drift audit
+name: Private workflow drift audit
 
 on:
-  # GitHub cron is interpreted in UTC. 17:40 UTC is Monday 09:40 during
-  # Pacific standard time and Monday 10:40 during Pacific daylight time.
-  schedule:
-    - cron: "40 17 * * 1"
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      engine_sha:
+        description: Reviewed immutable Enforcement engine commit
+        required: true
+        type: string
+      app_client_id:
+        required: true
+        type: string
+      caller_repository_id:
+        description: Approved private caller repository ID (not an authorization grant)
+        required: true
+        type: string
+      caller_owner_id:
+        description: Approved caller organization ID
+        required: true
+        type: string
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: workflow-drift-audit-${{ github.repository }}
   cancel-in-progress: false
 
 env:
+  ENGINE_SHA: ${{ inputs.engine_sha }}
   AUDIT_REPOSITORY_DIR: ${{ github.workspace }}/workflow-drift-workspace/ai-workflow-enforcement
   SCAN_WORKSPACE: ${{ github.workspace }}/workflow-drift-workspace
   SCAN_COMMAND: make workflow-drift-audit
@@ -27,8 +41,40 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      - name: Verify private caller before App authentication
+        id: private_host
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_REPOSITORY_ID: ${{ inputs.caller_repository_id }}
+          CALLER_OWNER_ID: ${{ inputs.caller_owner_id }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY_OWNER" == ctrl-alt-keith && "$GITHUB_REF" == refs/heads/main ]] || {
+            printf 'Unsupported audit caller.\n' >&2; exit 1;
+          }
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
+            printf 'Unsupported audit event or attempt.\n' >&2; exit 1;
+          }
+          [[ "$GITHUB_SERVER_URL" == https://github.com && "$GITHUB_API_URL" == https://api.github.com ]] || exit 1
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/workflow-drift-audit.yml@refs/heads/main" ]] || {
+            printf 'Unsupported audit workflow.\n' >&2; exit 1;
+          }
+          [[ "$CALLER_REPOSITORY_ID" =~ ^[1-9][0-9]*$ && "$CALLER_OWNER_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$GITHUB_REPOSITORY_ID" == "$CALLER_REPOSITORY_ID" && "$GITHUB_REPOSITORY_OWNER_ID" == "$CALLER_OWNER_ID" ]] || {
+            printf 'Unexpected caller identity.\n' >&2; exit 1;
+          }
+          [[ "$ENGINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { printf 'Invalid engine pin.\n' >&2; exit 1; }
+          [[ "$ENGINE_SHA" != 0000000000000000000000000000000000000000 ]] || exit 1
+          private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '[.private, .visibility, .id, .owner.id] | @tsv' 2>/dev/null)" || {
+            printf 'Private host could not be verified.\n' >&2; exit 1;
+          }
+          expected="$(printf 'true\tprivate\t%s\t%s' "$CALLER_REPOSITORY_ID" "$CALLER_OWNER_ID")"
+          [[ "$private" == "$expected" ]] || { printf 'Private host identity required.\n' >&2; exit 1; }
+
       - name: Initialize hosted evidence
         id: initialize
+        if: steps.private_host.outcome == 'success'
         shell: bash
         env:
           HOSTED_RUNNER_NAME: ${{ runner.name }}
@@ -43,7 +89,11 @@ jobs:
             printf 'repository=%s\n' "$GITHUB_REPOSITORY"
             printf 'workflow_run=%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             printf 'event=%s\n' "$GITHUB_EVENT_NAME"
-            printf 'requested_sha=%s\n' "$GITHUB_SHA"
+            printf 'caller_sha=%s\n' "$GITHUB_SHA"
+            printf 'caller_workflow_ref=%s\n' "$GITHUB_WORKFLOW_REF"
+            printf 'caller_workflow_sha=%s\n' "$GITHUB_WORKFLOW_SHA"
+            printf 'engine_sha=%s\n' "$ENGINE_SHA"
+            printf 'declared_reusable_workflow_ref=ctrl-alt-keith/ai-workflow-enforcement/.github/workflows/private-workflow-drift-audit.yml@%s\n' "$ENGINE_SHA"
             printf 'runner=%s (%s/%s)\n' "$HOSTED_RUNNER_NAME" "$HOSTED_RUNNER_OS" "$HOSTED_RUNNER_ARCH"
             printf 'scan_command=%s\n' "$SCAN_COMMAND"
             printf 'canonical_command=%s\n' "$CANONICAL_COMMAND"
@@ -51,10 +101,12 @@ jobs:
 
       - name: Check out exact requested commit
         id: checkout
+        if: steps.private_host.outcome == 'success'
         continue-on-error: true
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          repository: ctrl-alt-keith/ai-workflow-enforcement
+          ref: ${{ inputs.engine_sha }}
           fetch-depth: 1
           path: workflow-drift-workspace/ai-workflow-enforcement
           persist-credentials: false
@@ -69,7 +121,7 @@ jobs:
           set -euo pipefail
           tested_sha="$(git rev-parse HEAD)"
           printf 'tested_sha=%s\n' "$tested_sha" | tee "$EVIDENCE_DIR/tested-sha.txt"
-          test "$tested_sha" = "$GITHUB_SHA"
+          test "$tested_sha" = "$ENGINE_SHA"
           status="$(git status --porcelain=v1 --untracked-files=all)"
           if [[ -n "$status" ]]; then
             printf '%s\n' "$status" | tee "$EVIDENCE_DIR/initial-repository-state.txt"
@@ -82,7 +134,7 @@ jobs:
         id: setup_python
         if: steps.verify_sha.outcome == 'success'
         continue-on-error: true
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -96,14 +148,13 @@ jobs:
           set -o pipefail
           make workflow-drift-setup 2>&1 | tee "$EVIDENCE_DIR/dependency-setup.log"
 
-      - name: Generate read-only GitHub App installation token
+      - name: Generate read-only GitHub App installation token with OIDC
         id: app_auth
         if: steps.dependencies.outcome == 'success'
         continue-on-error: true
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.WORKFLOW_DRIFT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.WORKFLOW_DRIFT_APP_PRIVATE_KEY }}
+          client-id: ${{ inputs.app_client_id }}
           owner: ctrl-alt-keith
           permission-metadata: read
           permission-contents: read
@@ -115,17 +166,22 @@ jobs:
         working-directory: ${{ env.AUDIT_REPOSITORY_DIR }}
         shell: bash
         env:
-          APP_CLIENT_ID: ${{ vars.WORKFLOW_DRIFT_APP_CLIENT_ID }}
+          APP_CLIENT_ID: ${{ inputs.app_client_id }}
+          APP_SLUG: ${{ steps.app_auth.outputs.app-slug }}
+          INSTALLATION_ID: ${{ steps.app_auth.outputs.installation-id }}
           GH_TOKEN: ${{ steps.app_auth.outputs.token }}
         run: |
           set -euo pipefail
+          [[ "$APP_SLUG" == workflow-drift-audit && "$INSTALLATION_ID" =~ ^[1-9][0-9]*$ ]] || {
+            printf 'Unexpected audit App identity.\n' >&2; exit 1;
+          }
           if gh auth status >/dev/null 2>&1; then
             {
               printf 'credential_class=GitHub App installation token\n'
               printf 'installation_owner=ctrl-alt-keith\n'
               printf 'client_id=%s\n' "$APP_CLIENT_ID"
-              printf 'installation_id=%s\n' "${{ steps.app_auth.outputs.installation-id }}"
-              printf 'app_slug=%s\n' "${{ steps.app_auth.outputs.app-slug }}"
+              printf 'installation_id=%s\n' "$INSTALLATION_ID"
+              printf 'app_slug=%s\n' "$APP_SLUG"
               printf 'permissions=metadata:read,contents:read\n'
             } > "$EVIDENCE_DIR/github-app-auth.txt"
           else
@@ -242,7 +298,7 @@ jobs:
           while IFS= read -r repository; do
             name="${repository#*/}"
             if [[ "$name" == "ai-workflow-enforcement" ]]; then
-              printf '%s=%s\n' "$repository" "$GITHUB_SHA" >> "$EVIDENCE_DIR/hydrated-revisions.txt"
+              printf '%s=%s\n' "$repository" "$ENGINE_SHA" >> "$EVIDENCE_DIR/hydrated-revisions.txt"
               continue
             fi
             gh repo clone "$repository" "$SCAN_WORKSPACE/$name" -- --depth=1 \
@@ -351,7 +407,7 @@ jobs:
 
       - name: Classify result and publish job summary
         id: classify
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.private_host.outcome == 'success'
         shell: bash
         env:
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
@@ -428,8 +484,8 @@ jobs:
             printf '| Repository | `%s` |\n' "$GITHUB_REPOSITORY"
             printf '| Workflow run | [%s](%s/%s/actions/runs/%s) |\n' "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             printf '| Event | `%s` |\n' "$GITHUB_EVENT_NAME"
-            printf '| Requested SHA | `%s` |\n' "$GITHUB_SHA"
-            printf '| Tested SHA | `%s` |\n' "$tested_sha"
+            printf '| Caller SHA | `%s` |\n' "$GITHUB_SHA"
+            printf '| Tested engine SHA | `%s` |\n' "$tested_sha"
             printf '| Runner | `%s` (`%s/%s`) |\n' "$HOSTED_RUNNER_NAME" "$HOSTED_RUNNER_OS" "$HOSTED_RUNNER_ARCH"
             printf '| GitHub App token generation | %s |\n' "$APP_AUTH_OUTCOME"
             printf '| Organization inventory | %s — `%s` installation-visible (`%s` active, `%s` archived) |\n' \
@@ -450,11 +506,22 @@ jobs:
           printf '%s\n' "$result" > "$EVIDENCE_DIR/classification.txt"
           printf 'result=%s\n' "$result" >> "$GITHUB_OUTPUT"
 
+      - name: Recheck private custody before retention
+        id: private_retention
+        if: always() && !cancelled() && steps.private_host.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          private="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private == true and .visibility == "private"' 2>/dev/null)" || exit 1
+          [[ "$private" == true ]] || { printf 'Private retention unavailable.\n' >&2; exit 1; }
+
       - name: Upload complete hosted evidence
         id: upload
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.private_retention.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workflow-drift-audit-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/workflow-drift-audit-evidence
@@ -462,7 +529,7 @@ jobs:
           retention-days: 14
 
       - name: Finalize evidence retention outcome
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.private_host.outcome == 'success'
         shell: bash
         env:
           UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
@@ -487,7 +554,7 @@ jobs:
           fi
 
       - name: Enforce execution conclusion
-        if: always() && !cancelled()
+        if: always() && !cancelled() && steps.private_host.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
