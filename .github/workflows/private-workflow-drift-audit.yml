@@ -53,7 +53,8 @@ jobs:
           [[ "$GITHUB_REPOSITORY_OWNER" == ctrl-alt-keith && "$GITHUB_REF" == refs/heads/main ]] || {
             printf 'Unsupported audit caller.\n' >&2; exit 1;
           }
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
+          [[ ( "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_EVENT_NAME" == schedule ) &&
+             "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
             printf 'Unsupported audit event or attempt.\n' >&2; exit 1;
           }
           [[ "$GITHUB_SERVER_URL" == https://github.com && "$GITHUB_API_URL" == https://api.github.com ]] || exit 1

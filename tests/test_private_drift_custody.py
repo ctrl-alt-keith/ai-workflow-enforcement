@@ -59,8 +59,12 @@ class PrivateCustodyTests(unittest.TestCase):
             with self.subTest(response=response, status=status):
                 self.assertNotEqual(0, self.run_guard(response, status=status)[0])
 
-    def test_only_exact_manual_context_is_admitted_before_provider_read(self):
-        for changes in [{'event': 'schedule'}, {'event': 'pull_request'}, {'event': 'pull_request_target'},
+    def test_only_first_attempt_manual_and_schedule_contexts_are_admitted_before_provider_read(self):
+        self.assertEqual((0, True), self.run_guard(PRIVATE_HOST, event='schedule'))
+        status, called = self.run_guard(PRIVATE_HOST, event='schedule', overrides={'GITHUB_RUN_ATTEMPT': '2'})
+        self.assertNotEqual(0, status)
+        self.assertFalse(called)
+        for changes in [{'event': 'push'}, {'event': 'pull_request'}, {'event': 'pull_request_target'},
                         {'event': 'workflow_run'}, {'event': ''}, {'owner': 'example'},
                         {'ref': 'refs/heads/topic'}]:
             status, called = self.run_guard(PRIVATE_HOST, **changes)
