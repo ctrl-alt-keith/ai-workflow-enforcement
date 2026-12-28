@@ -89,7 +89,9 @@ class DropboxClient:
             raw_entries = page.get("entries")
             if not isinstance(raw_entries, list):
                 raise ProviderError("unverifiable", "Dropbox list_folder omitted entries")
-            entries.extend(entry for entry in raw_entries if isinstance(entry, dict))
+            if any(not isinstance(entry, dict) for entry in raw_entries):
+                raise ProviderError("unverifiable", "Dropbox list_folder returned a malformed entry")
+            entries.extend(raw_entries)
             file_entries = sum(entry.get(".tag") != "folder" for entry in entries)
             if file_entries > max_files:
                 raise ProviderError(
