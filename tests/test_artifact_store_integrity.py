@@ -179,6 +179,16 @@ class ArtifactStoreIntegrityTests(unittest.TestCase):
         self.assertEqual({"cursor": "cursor-1"}, calls[1][1])
         self.assertEqual({"cursor": "cursor-2"}, calls[2][1])
 
+    def test_dropbox_client_rejects_malformed_listing_entry(self) -> None:
+        client = DropboxClient("secret", "14962822355")
+        page = {"entries": [metadata(), "malformed"], "has_more": False}
+
+        with mock.patch.object(client, "_rpc", return_value=page):
+            with self.assertRaises(ProviderError) as raised:
+                client.list_folder("/issues/CAK-144", max_files=10)
+
+        self.assertEqual("unverifiable", raised.exception.kind)
+
     def test_pagination_stops_and_preserves_counts_when_file_bound_is_exceeded(self) -> None:
         client = DropboxClient("secret", "14962822355")
         page = {
